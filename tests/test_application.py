@@ -7,9 +7,16 @@ class ApplicationTests(TestCase):
     @staticmethod
     def _routes():
         routes = []
-        for route in app.routes:
-            included = getattr(route, 'original_router', None)
-            routes.extend(included.routes if included is not None else [route])
+
+        def collect(items):
+            for route in items:
+                included = getattr(route, 'original_router', None)
+                if included is not None:
+                    collect(included.routes)
+                else:
+                    routes.append(route)
+
+        collect(app.routes)
         return routes
 
     def test_application_registers_core_and_proxy_routes(self):

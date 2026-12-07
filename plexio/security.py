@@ -1,4 +1,5 @@
 import json
+from collections import deque
 from collections.abc import Awaitable, Callable
 
 from starlette.types import Message, Receive, Scope, Send
@@ -63,7 +64,7 @@ class RequestBodyLimitMiddleware:
             await self._reject(send)
             return
 
-        messages: list[Message] = []
+        messages: deque[Message] = deque()
         total = 0
         while True:
             message = await receive()
@@ -79,8 +80,10 @@ class RequestBodyLimitMiddleware:
 
         async def replay() -> Message:
             if messages:
-                return messages.pop(0)
-            return {'type': 'http.request', 'body': b'', 'more_body': False}
+                return messages.popleft()
+            # Forward the real receive once the buffered body is exhausted so
+            # http.disconnect still reaches the application.
+            return await receive()
 
         await self.app(scope, replay, send)
 

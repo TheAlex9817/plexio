@@ -100,7 +100,7 @@ class CollectionConfigurationTests(IsolatedAsyncioTestCase):
 
 
 class CollectionCatalogTests(IsolatedAsyncioTestCase):
-    @patch('plexio.routers.addon.get_collection_media', new_callable=AsyncMock)
+    @patch('plexio.routers.addon.catalog.get_collection_media', new_callable=AsyncMock)
     async def test_catalog_fetches_configured_collection_page(self, fetch):
         fetch.return_value = [movie()]
         configuration = AddonConfiguration(**configuration_dict())

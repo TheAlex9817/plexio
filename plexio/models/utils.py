@@ -1,5 +1,10 @@
 import base64
 import binascii
+from functools import lru_cache
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from yarl import URL
 
 LANGUAGE_TO_EMOJI = {
     'ps': '🇵🇰',
@@ -126,6 +131,21 @@ def get_flag_emoji(code):
     return LANGUAGE_TO_EMOJI.get(code, code)
 
 
+def normalized_url(url: 'URL') -> str:
+    """Canonical display URL: drop a root trailing slash, keep path slashes."""
+    text = str(url)
+    return text[:-1] if url.path == '/' and text.endswith('/') else text
+
+
+def join_key(url: 'URL') -> str:
+    """Key for base URLs that produce identical joined paths."""
+    text = normalized_url(url)
+    if url.path in ('', '/') or text.endswith('/'):
+        return text
+    return f'{text}/'
+
+
+@lru_cache(maxsize=256)
 def to_camel(string: str) -> str:
     words = string.split('_')
     return words[0].lower() + ''.join(word.capitalize() for word in words[1:])

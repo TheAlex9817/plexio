@@ -4,7 +4,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from yarl import URL
 
 from plexio.models.plex import PlexLibrarySection, PlexMediaType, Resolution
+from plexio.models.utils import join_key as _join_key
+from plexio.models.utils import normalized_url as _normalized_url
 from plexio.models.utils import to_camel
+
+
+_INVALID_PLEX_URL = 'Plex URL must be an HTTP(S) origin without credentials'
 
 
 def validate_plex_url(value: str | URL) -> URL:
@@ -12,16 +17,27 @@ def validate_plex_url(value: str | URL) -> URL:
         raise ValueError('Plex URL must be a string')
     if len(str(value)) > 2048:
         raise ValueError('Plex URL is too long')
-    url = URL(value)
+    try:
+        url = URL(value)
+        host = url.host
+        port = url.port
+    except ValueError as exc:
+        raise ValueError(_INVALID_PLEX_URL) from exc
     if (
         url.scheme not in {'http', 'https'}
-        or not url.host
+        or not host
+        or port == 0
+        or '%' in host
+        or any(
+            char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F
+            for char in host
+        )
         or url.user is not None
         or url.password is not None
         or url.query_string
         or url.fragment
     ):
-        raise ValueError('Plex URL must be an HTTP(S) origin without credentials')
+        raise ValueError(_INVALID_PLEX_URL)
     return url
 
 
@@ -117,11 +133,11 @@ class AddonConfiguration(BaseModel):
 
     def to_storage_dict(self) -> dict:
         config = self.model_dump(by_alias=True)
-        config['discoveryUrl'] = str(self.discovery_url).rstrip('/')
-        config['streamingUrl'] = str(self.streaming_url).rstrip('/')
+        config['discoveryUrl'] = _normalized_url(self.discovery_url)
+        config['streamingUrl'] = _normalized_url(self.streaming_url)
         config['streamingConnections'] = [
             {
-                'url': str(connection.url).rstrip('/'),
+                'url': _normalized_url(connection.url),
                 'kind': connection.kind.value,
             }
             for connection in self.streaming_connections
@@ -136,14 +152,10 @@ class AddonConfiguration(BaseModel):
                 (connection.url, connection.kind)
                 for connection in self.streaming_connections
             )
-        deduplicated = []
-        seen = set()
+        deduplicated: dict[str, tuple[URL, PlexConnectionKind]] = {}
         for url, kind in connections:
-            key = str(url).rstrip('/')
-            if key not in seen:
-                seen.add(key)
-                deduplicated.append((URL(key), kind))
-        return deduplicated
+            deduplicated.setdefault(_join_key(url), (URL(_normalized_url(url)), kind))
+        return list(deduplicated.values())
 
     @property
     def configured_collections(self) -> list[PlexCollectionCatalog]:

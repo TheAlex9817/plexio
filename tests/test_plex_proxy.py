@@ -30,6 +30,11 @@ class FakeResponse:
     async def json(self):
         return self.payload
 
+    async def read(self):
+        import json
+
+        return json.dumps(self.payload).encode()
+
 
 class FakeClient:
     def __init__(self, response=None, error=None):

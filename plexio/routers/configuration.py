@@ -1,8 +1,5 @@
-import asyncio
-import json
 from typing import Annotated
 
-import aiohttp
 from aiohttp import ClientSession
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 
@@ -15,11 +12,37 @@ from plexio.dependencies import (
 from plexio.models.addon import AddonConfiguration, validate_plex_url
 from plexio.plex.media_server_api import check_server_connection
 from plexio.plex.plex_tv import fetch_plex_resources, is_authorized_connection
+from plexio.plex.transport import (
+    PlexConnectionError,
+    PlexDecodeError,
+    PlexStatusError,
+    PlexTimeoutError,
+    fetch_json,
+)
 from plexio.rate_limit import limit_public_api
 from plexio.sessions import SessionCapacityError
 from plexio.settings import settings
 
 router = APIRouter(prefix='/api/v1')
+
+# Shared request parameters. FastAPI reads the metadata from the Annotated
+# alias, so each endpoint keeps the exact same parameter names and schema
+# while the definitions live in one place.
+HttpClient = Annotated[ClientSession, Depends(get_http_client)]
+PlexUrlQuery = Annotated[str, Query(..., min_length=8, max_length=2048)]
+ServerNameQuery = Annotated[str, Query(..., min_length=1, max_length=255)]
+ServerTokenHeader = Annotated[
+    str, Header(..., alias='X-Plex-Token', min_length=1, max_length=4096)
+]
+AccountTokenHeader = Annotated[
+    str, Header(..., alias='X-Plex-Account-Token', min_length=1, max_length=4096)
+]
+ClientIdentifierHeader = Annotated[
+    str, Header(..., alias='X-Plex-Client-Identifier', min_length=1, max_length=255)
+]
+SectionKeyQuery = Annotated[
+    str, Query(min_length=1, max_length=128, pattern=r'^[A-Za-z0-9._-]+$')
+]
 
 
 async def _authorized_server_url(
@@ -64,40 +87,38 @@ async def _get_server_json(
 ):
     """Fetch a small configuration response without exposing Plex to the browser."""
     try:
-        async with http.get(
+        payload = await fetch_json(
+            http,
+            'GET',
             url,
             headers={'X-Plex-Token': server_token},
             timeout=settings.plex_requests_timeout,
             allow_redirects=False,
-        ) as response:
-            if response.status in {401, 403}:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail='Plex rejected the selected connection credentials',
-                )
-            if response.status >= 400:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f'Plex server returned HTTP {response.status}',
-                )
-            try:
-                payload = await response.json(content_type=None)
-            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail='Plex server returned an invalid response',
-                ) from exc
-    except HTTPException:
-        raise
-    except asyncio.TimeoutError as exc:
+        )
+    except PlexStatusError as exc:
+        if exc.status in {401, 403}:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail='Plex rejected the selected connection credentials',
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f'Plex server returned HTTP {exc.status}',
+        ) from exc
+    except PlexTimeoutError as exc:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail='Plex server request timed out',
         ) from exc
-    except aiohttp.ClientError as exc:
+    except PlexConnectionError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail='Unable to reach the selected Plex connection',
+        ) from exc
+    except PlexDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail='Plex server returned an invalid response',
         ) from exc
     if not isinstance(payload, dict):
         raise HTTPException(
@@ -107,24 +128,27 @@ async def _get_server_json(
     return payload
 
 
+def _container_entries(payload: dict, key: str) -> list[dict]:
+    """Dict entries of a MediaContainer list, tolerating malformed shapes.
+
+    Plex (or an intermediary proxy) can return a missing or non-dict
+    MediaContainer, or a null, scalar, or non-list value under ``key``.
+    """
+    container = payload.get('MediaContainer')
+    entries = container.get(key) if isinstance(container, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
 @router.get('/test-connection', dependencies=[Depends(limit_public_api)])
 async def test_connection(
-    http: Annotated[ClientSession, Depends(get_http_client)],
-    url: str = Query(..., min_length=8, max_length=2048),
-    server_name: str = Query(..., min_length=1, max_length=255),
-    token: str = Header(..., alias='X-Plex-Token', min_length=1, max_length=4096),
-    account_token: str = Header(
-        ...,
-        alias='X-Plex-Account-Token',
-        min_length=1,
-        max_length=4096,
-    ),
-    client_identifier: str = Header(
-        ...,
-        alias='X-Plex-Client-Identifier',
-        min_length=1,
-        max_length=255,
-    ),
+    http: HttpClient,
+    url: PlexUrlQuery,
+    server_name: ServerNameQuery,
+    token: ServerTokenHeader,
+    account_token: AccountTokenHeader,
+    client_identifier: ClientIdentifierHeader,
 ):
     candidate = await _authorized_server_url(
         http=http,
@@ -144,22 +168,12 @@ async def test_connection(
 
 @router.get('/plex-sections', dependencies=[Depends(limit_public_api)])
 async def get_plex_sections(
-    http: Annotated[ClientSession, Depends(get_http_client)],
-    url: str = Query(..., min_length=8, max_length=2048),
-    server_name: str = Query(..., min_length=1, max_length=255),
-    token: str = Header(..., alias='X-Plex-Token', min_length=1, max_length=4096),
-    account_token: str = Header(
-        ...,
-        alias='X-Plex-Account-Token',
-        min_length=1,
-        max_length=4096,
-    ),
-    client_identifier: str = Header(
-        ...,
-        alias='X-Plex-Client-Identifier',
-        min_length=1,
-        max_length=255,
-    ),
+    http: HttpClient,
+    url: PlexUrlQuery,
+    server_name: ServerNameQuery,
+    token: ServerTokenHeader,
+    account_token: AccountTokenHeader,
+    client_identifier: ClientIdentifierHeader,
 ):
     candidate = await _authorized_server_url(
         http=http,
@@ -174,8 +188,7 @@ async def get_plex_sections(
         url=candidate / 'library/sections',
         server_token=token,
     )
-    container = payload.get('MediaContainer')
-    directories = container.get('Directory', []) if isinstance(container, dict) else []
+    directories = _container_entries(payload, 'Directory')
     sections = [
         {
             'key': str(item['key']),
@@ -183,38 +196,23 @@ async def get_plex_sections(
             'type': item['type'],
         }
         for item in directories
-        if isinstance(item, dict)
-        and item.get('key')
+        if item.get('key')
         and item.get('title')
-        and item.get('type') in {'movie', 'show'}
+        and isinstance(item.get('type'), str)
+        and item['type'] in {'movie', 'show'}
     ]
     return {'sections': sections}
 
 
 @router.get('/plex-collections', dependencies=[Depends(limit_public_api)])
 async def get_plex_collections(
-    http: Annotated[ClientSession, Depends(get_http_client)],
-    url: str = Query(..., min_length=8, max_length=2048),
-    server_name: str = Query(..., min_length=1, max_length=255),
-    section_key: str = Query(
-        ...,
-        min_length=1,
-        max_length=128,
-        pattern=r'^[A-Za-z0-9._-]+$',
-    ),
-    token: str = Header(..., alias='X-Plex-Token', min_length=1, max_length=4096),
-    account_token: str = Header(
-        ...,
-        alias='X-Plex-Account-Token',
-        min_length=1,
-        max_length=4096,
-    ),
-    client_identifier: str = Header(
-        ...,
-        alias='X-Plex-Client-Identifier',
-        min_length=1,
-        max_length=255,
-    ),
+    http: HttpClient,
+    url: PlexUrlQuery,
+    server_name: ServerNameQuery,
+    section_key: SectionKeyQuery,
+    token: ServerTokenHeader,
+    account_token: AccountTokenHeader,
+    client_identifier: ClientIdentifierHeader,
 ):
     candidate = await _authorized_server_url(
         http=http,
@@ -229,12 +227,11 @@ async def get_plex_collections(
         url=candidate / 'library/sections' / section_key / 'collections',
         server_token=token,
     )
-    container = payload.get('MediaContainer')
-    metadata = container.get('Metadata', []) if isinstance(container, dict) else []
+    metadata = _container_entries(payload, 'Metadata')
     collections = [
         {'ratingKey': str(item['ratingKey']), 'title': str(item['title'])}
         for item in metadata
-        if isinstance(item, dict) and item.get('ratingKey') and item.get('title')
+        if item.get('ratingKey') and item.get('title')
     ]
     return {'collections': collections}
 
@@ -282,7 +279,7 @@ async def health(request: Request):
 async def health_backend(
     request: Request,
     session_id: str,
-    http: Annotated[ClientSession, Depends(get_http_client)],
+    http: HttpClient,
 ):
     """Deep health check: resolve a session's config and probe whether its Plex
     backend is reachable. Returns reachability only -- never the token. 404 if
@@ -300,20 +297,10 @@ async def health_backend(
 @router.post('/sessions', dependencies=[Depends(limit_public_api)])
 async def create_session(
     request: Request,
-    http: Annotated[ClientSession, Depends(get_http_client)],
+    http: HttpClient,
     config: AddonConfiguration,
-    account_token: str = Header(
-        ...,
-        alias='X-Plex-Account-Token',
-        min_length=1,
-        max_length=4096,
-    ),
-    client_identifier: str = Header(
-        ...,
-        alias='X-Plex-Client-Identifier',
-        min_length=1,
-        max_length=255,
-    ),
+    account_token: AccountTokenHeader,
+    client_identifier: ClientIdentifierHeader,
     label: str | None = Query(default=None, min_length=1, max_length=255),
 ):
     """Create a server-side session that stores the addon configuration.

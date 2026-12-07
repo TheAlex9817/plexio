@@ -6,7 +6,7 @@ from plexio.models.utils import to_camel
 
 
 class StremioBase(BaseModel):
-    pass
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
 class StremioMediaType(str, Enum):
@@ -34,8 +34,6 @@ class StremioCatalogManifest(StremioBase):
 
 
 class StremioManifest(StremioBase):
-    model_config = ConfigDict(alias_generator=to_camel)
-
     id: str
     version: str
     description: str
@@ -49,8 +47,6 @@ class StremioManifest(StremioBase):
 
 
 class StremioStreamBehaviorHints(StremioBase):
-    model_config = ConfigDict(alias_generator=to_camel)
-
     country_whitelist: list | None = None
     not_web_ready: bool = False
     binge_group: str | None = None
@@ -61,12 +57,10 @@ class StremioStreamBehaviorHints(StremioBase):
 
 
 class StremioStream(StremioBase):
-    model_config = ConfigDict(alias_generator=to_camel)
-
     url: str | None = None
-    ytId: str | None = None
-    infoHash: str | None = None
-    fileIdx: str | None = None
+    ytId: str | None = Field(default=None, alias='ytId')
+    infoHash: str | None = Field(default=None, alias='infoHash')
+    fileIdx: int | None = Field(default=None, alias='fileIdx')
     external_url: str | None = None
 
     name: str
@@ -81,6 +75,11 @@ class StremioMetaLink(StremioBase):
     url: str
 
 
+class StremioTrailer(StremioBase):
+    source: str
+    type: str
+
+
 class StremioVideoMeta(StremioBase):
     id: str
     title: str
@@ -90,13 +89,11 @@ class StremioVideoMeta(StremioBase):
     thumbnail: str | None = None
     episode: int | None = None
     season: int | None = None
-    trailers: list[StremioStream] = Field(default_factory=list)
+    trailers: list[StremioTrailer] = Field(default_factory=list)
     overview: str | None = None
 
 
 class StremioMetaPreview(StremioBase):
-    model_config = ConfigDict(alias_generator=to_camel)
-
     id: str
     type: StremioMediaType
     name: str
@@ -110,8 +107,6 @@ class StremioMetaPreview(StremioBase):
 
 
 class StremioMeta(StremioBase):
-    model_config = ConfigDict(alias_generator=to_camel)
-
     id: str
     type: StremioMediaType
     name: str

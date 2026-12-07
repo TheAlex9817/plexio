@@ -35,9 +35,26 @@ _KEEPALIVE_TASKS: set[asyncio.Task] = set()
 logger = logging.getLogger(__name__)
 
 
+def _keepalive_finished(task: asyncio.Task) -> None:
+    """Release a finished keepalive and surface its failure."""
+    _KEEPALIVE_TASKS.discard(task)
+    if not task.cancelled() and (error := task.exception()):
+        logger.error('Plex keepalive failed', exc_info=error)
+
+
 def b64decode_path(token: str) -> str:
-    token += '=' * (-len(token) % 4)
-    return base64.urlsafe_b64decode(token).decode()
+    if not token:
+        raise ValueError('Empty path token')
+    try:
+        # The default decoder discards anything outside the alphabet, so a
+        # corrupt token would silently decode to a different path.
+        return base64.b64decode(
+            token + '=' * (-len(token) % 4),
+            altchars=b'-_',
+            validate=True,
+        ).decode()
+    except (base64.binascii.Error, UnicodeDecodeError, ValueError) as exc:
+        raise ValueError('Invalid path token') from exc
 
 
 def _client_id(identifier: str) -> str:
@@ -158,6 +175,22 @@ async def _playback_heartbeat(
             now = monotonic()
 
 
+def _header_text(value: str | None) -> str | None:
+    """Return a header value Starlette can emit, or None.
+
+    Starlette encodes header values as latin-1. Plex can put a UTF-8 filename
+    in Content-Disposition, and forwarding it verbatim would turn a probe or a
+    stream into a 500 instead of a playable response.
+    """
+    if value is None:
+        return None
+    try:
+        value.encode('latin-1')
+    except UnicodeEncodeError:
+        return None
+    return value
+
+
 def _total_and_start(resp):
     """Return the full file size and start offset from response headers."""
     cr = resp.headers.get('Content-Range')
@@ -201,6 +234,8 @@ async def _open_playback_response(
             return await requester(
                 upstream,
                 headers=headers,
+                # head() defaults to allow_redirects=False; probe like get().
+                allow_redirects=True,
                 timeout=aiohttp.ClientTimeout(
                     total=None,
                     sock_connect=15,
@@ -266,9 +301,14 @@ async def proxy_playback(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail='Plex server did not start playback in time',
         ) from exc
+    except aiohttp.ClientError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail='Unable to reach the Plex server',
+        ) from exc
     total, start = _total_and_start(resp)
     passthrough = {
-        h: resp.headers[h]
+        h: value
         for h in (
             'Content-Length',
             'Content-Range',
@@ -278,24 +318,27 @@ async def proxy_playback(
             'ETag',
             'Last-Modified',
         )
-        if h in resp.headers
+        if (value := _header_text(resp.headers.get(h))) is not None
     }
+    media_type = _header_text(resp.headers.get('Content-Type'))
 
     if method == 'HEAD':
         resp.close()
         return Response(
             status_code=resp.status,
             headers=passthrough,
-            media_type=resp.headers.get('Content-Type'),
+            media_type=media_type,
         )
 
     async def streamer():
         started_at = None
         heartbeat = None
         heartbeat_stopped = asyncio.Event()
+        # Forward an error page, but never report it as playback.
+        report_playback = resp.status < 400
         try:
             while chunk := await _read_playback_chunk(resp):
-                if started_at is None:
+                if report_playback and started_at is None:
                     started_at = monotonic()
                     heartbeat = asyncio.create_task(
                         _playback_heartbeat(
@@ -319,7 +362,6 @@ async def proxy_playback(
             if heartbeat is not None:
                 await heartbeat
             if started_at is not None:
-                now = monotonic()
                 await _timeline(
                     client,
                     url=configuration.discovery_url,
@@ -331,7 +373,7 @@ async def proxy_playback(
                         start=start,
                         duration_ms=duration_ms,
                         started_at=started_at,
-                        now=now,
+                        now=monotonic(),
                     ),
                     duration_ms=duration_ms,
                     identifier=identifier,
@@ -341,7 +383,7 @@ async def proxy_playback(
         streamer(),
         status_code=resp.status,
         headers=passthrough,
-        media_type=resp.headers.get('Content-Type'),
+        media_type=media_type,
     )
 
 
@@ -399,33 +441,36 @@ async def _keepalive_loop(
 
     now = started_at
     untracked = 0
-    while True:
-        playback_state = await _timeline(
+    try:
+        while True:
+            playback_state = await _timeline(
+                client,
+                url=url,
+                token=token,
+                rating_key=rating_key,
+                state='playing',
+                time_ms=position(now),
+                duration_ms=duration_ms,
+                identifier=identifier,
+            )
+            untracked = 0 if playback_state in (None, 'progress') else untracked + 1
+            await asyncio.sleep(PING_INTERVAL)
+            now = monotonic()
+            if now >= deadline or untracked >= 2:
+                break
+    finally:
+        # Runs on cancellation too: a task killed at shutdown must not leave
+        # the Plex session marked as playing.
+        await _timeline(
             client,
             url=url,
             token=token,
             rating_key=rating_key,
-            state='playing',
+            state='stopped',
             time_ms=position(now),
             duration_ms=duration_ms,
             identifier=identifier,
         )
-        untracked = 0 if playback_state in (None, 'progress') else untracked + 1
-        await asyncio.sleep(PING_INTERVAL)
-        now = monotonic()
-        if now >= deadline or untracked >= 2:
-            break
-
-    await _timeline(
-        client,
-        url=url,
-        token=token,
-        rating_key=rating_key,
-        state='stopped',
-        time_ms=position(now),
-        duration_ms=duration_ms,
-        identifier=identifier,
-    )
 
 
 def start_keepalive(
@@ -436,17 +481,24 @@ def start_keepalive(
     duration_ms,
     part_key,
     identifier,
+    start_reporting=True,
 ):
     """Redirect the player to Plex and keep its session marked as playing.
 
     No media crosses Plexio. Only the background timeline task does work, so
     this is the mode for a self-hosted Plexio sitting away from the server.
+
+    ``start_reporting=False`` (used for HEAD probes) still builds the redirect
+    target but starts no timeline task, so a probe cannot open a phantom
+    session that would linger for the item's duration.
     """
     target = direct_play_url(
         configuration=configuration,
         part_key=part_key,
         identifier=identifier,
     )
+    if not start_reporting:
+        return RedirectResponse(target, status_code=302)
     task = asyncio.create_task(
         _keepalive_loop(
             client,
@@ -459,6 +511,6 @@ def start_keepalive(
         name='plexio-playback-keepalive',
     )
     _KEEPALIVE_TASKS.add(task)
-    task.add_done_callback(_KEEPALIVE_TASKS.discard)
+    task.add_done_callback(_keepalive_finished)
     logger.info('Started Plex keepalive for a %d ms item', duration_ms)
     return RedirectResponse(target, status_code=302)

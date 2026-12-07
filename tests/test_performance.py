@@ -75,7 +75,7 @@ class StreamCacheTests(IsolatedAsyncioTestCase):
         self.assertNotIn(token, serialized)
         self.assertEqual(restored, response)
 
-    @patch('plexio.routers.addon._resolve_stream_media', new_callable=AsyncMock)
+    @patch('plexio.routers.addon.stream._resolve_stream_media', new_callable=AsyncMock)
     async def test_second_stream_request_uses_full_response_cache(self, resolve):
         resolve.return_value = [streamable_media()]
         configuration = AddonConfiguration(

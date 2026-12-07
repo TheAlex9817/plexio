@@ -1,11 +1,16 @@
-import asyncio
 from typing import Any
 
-import aiohttp
 from aiohttp import ClientSession
 from fastapi import HTTPException, status
 from yarl import URL
 
+from plexio.plex.transport import (
+    PlexConnectionError,
+    PlexDecodeError,
+    PlexStatusError,
+    PlexTimeoutError,
+    fetch_json,
+)
 from plexio.settings import settings
 
 PLEX_API_URL = 'https://plex.tv/api/v2'
@@ -25,23 +30,21 @@ async def plex_request(
     params: dict[str, str | int] | None = None,
 ) -> Any:
     try:
-        async with http.request(
+        return await fetch_json(
+            http,
             method,
             f'{PLEX_API_URL}{path}',
             headers={**PLEX_HEADERS, **headers},
             params=params,
             timeout=settings.plex_requests_timeout,
             allow_redirects=False,
-        ) as response:
-            if response.status >= 400:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f'Plex API returned HTTP {response.status}',
-                )
-            return await response.json()
-    except HTTPException:
-        raise
-    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        )
+    except PlexStatusError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f'Plex API returned HTTP {exc.status}',
+        ) from exc
+    except (PlexConnectionError, PlexTimeoutError, PlexDecodeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail='Unable to reach the Plex API',
@@ -75,6 +78,8 @@ def is_authorized_connection(
 ) -> bool:
     requested = str(url).rstrip('/')
     for resource in resources:
+        if not isinstance(resource, dict):
+            continue
         if resource.get('name') != server_name or 'server' not in str(
             resource.get('provides', '')
         ).split(','):
@@ -83,8 +88,10 @@ def is_authorized_connection(
         if resource_token and resource_token != server_token:
             continue
         for connection in resource.get('connections') or []:
+            if not isinstance(connection, dict):
+                continue
             try:
-                candidate = URL(connection.get('uri', ''))
+                candidate = URL(connection.get('uri') or '')
             except (TypeError, ValueError):
                 continue
             if str(candidate).rstrip('/') == requested:

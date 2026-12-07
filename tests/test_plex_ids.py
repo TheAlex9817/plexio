@@ -148,7 +148,7 @@ class PlexIdRouteTests(IsolatedAsyncioTestCase):
                 'https://plexio.example.test',
             )
 
-    @patch('plexio.routers.addon.get_media_by_rating_key', new_callable=AsyncMock)
+    @patch('plexio.routers.addon.meta.get_media_by_rating_key', new_callable=AsyncMock)
     async def test_meta_route_resolves_rating_key(self, get_by_rating_key):
         http = object()
         get_by_rating_key.return_value = [
@@ -185,7 +185,7 @@ class PlexIdRouteTests(IsolatedAsyncioTestCase):
             )
         self.assertEqual(raised.exception.status_code, 404)
 
-    @patch('plexio.routers.addon.get_media_by_rating_key', new_callable=AsyncMock)
+    @patch('plexio.routers.addon.stream.get_media_by_rating_key', new_callable=AsyncMock)
     async def test_stream_route_resolves_rating_key(self, get_by_rating_key):
         http = object()
         get_by_rating_key.return_value = [streamable_media('123')]
@@ -209,8 +209,8 @@ class PlexIdRouteTests(IsolatedAsyncioTestCase):
         self.assertEqual(kwargs['token'], 'secret')
         self.assertEqual(kwargs['rating_key'], '123')
 
-    @patch('plexio.routers.addon.get_all_episodes', new_callable=AsyncMock)
-    @patch('plexio.routers.addon.get_media_by_rating_key', new_callable=AsyncMock)
+    @patch('plexio.routers.addon.stream.get_all_episodes', new_callable=AsyncMock)
+    @patch('plexio.routers.addon.stream.get_media_by_rating_key', new_callable=AsyncMock)
     async def test_series_stream_resolves_composite_episode_id(
         self,
         get_by_rating_key,
@@ -254,7 +254,7 @@ class PlexIdRouteTests(IsolatedAsyncioTestCase):
             '200',
         )
 
-    @patch('plexio.routers.addon.get_media_by_rating_key', new_callable=AsyncMock)
+    @patch('plexio.routers.addon.stream.get_media_by_rating_key', new_callable=AsyncMock)
     async def test_playback_stream_uses_public_origin_and_media_duration(
         self,
         get_by_rating_key,
@@ -295,7 +295,7 @@ class PlexIdRouteTests(IsolatedAsyncioTestCase):
             )
         )
 
-    @patch('plexio.routers.addon.get_media_by_rating_key', new_callable=AsyncMock)
+    @patch('plexio.routers.addon.stream.get_media_by_rating_key', new_callable=AsyncMock)
     async def test_report_playback_without_proxy_uses_keepalive_route(
         self,
         get_by_rating_key,

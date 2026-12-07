@@ -33,7 +33,16 @@ class InMemoryRateLimiter:
                 for client in stale_keys:
                     self._events.pop(client, None)
                 if len(self._events) >= self.max_clients:
-                    self._events.pop(next(iter(self._events)))
+                    # All clients active: evict the least recently used one.
+                    oldest = min(
+                        self._events,
+                        key=lambda client: (
+                            self._events[client][-1]
+                            if self._events[client]
+                            else float('-inf')
+                        ),
+                    )
+                    self._events.pop(oldest)
             events = self._events[key]
             while events and events[0] <= cutoff:
                 events.popleft()
@@ -51,7 +60,9 @@ async def limit_public_api(request: Request) -> None:
     if settings.trust_proxy_headers:
         forwarded_for = request.headers.get('x-forwarded-for')
         if forwarded_for:
-            client_ip = forwarded_for.split(',', 1)[0].strip()
+            # A trusted proxy appends the peer it saw, so the rightmost entry
+            # is the real client; the leftmost is client-supplied and spoofable.
+            client_ip = forwarded_for.rsplit(',', 1)[-1].strip() or client_ip
     if not await public_api_limiter.allow(client_ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

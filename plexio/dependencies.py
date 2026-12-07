@@ -1,5 +1,6 @@
 import base64
 import json
+from secrets import compare_digest
 
 from aiohttp import ClientSession
 from fastapi import Header, HTTPException, Request, status
@@ -33,7 +34,9 @@ async def get_addon_configuration(
             padding = '=' * (-len(base64_cfg) % 4)
             decoded = base64.urlsafe_b64decode(base64_cfg + padding)
             return AddonConfiguration(**json.loads(decoded))
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        # ValueError covers binascii.Error, UnicodeDecodeError, JSONDecodeError
+        # and pydantic ValidationError; TypeError covers `**` on non-mappings.
+        except (ValueError, TypeError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail='Invalid legacy configuration URL',
@@ -77,7 +80,8 @@ def verify_admin_key(x_admin_key: str | None = Header(default=None)) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail='Session administration is disabled (ADMIN_KEY unset)',
         )
-    if x_admin_key != settings.admin_key:
+    # Constant-time compare; encode so non-ASCII keys compare as bytes.
+    if not compare_digest((x_admin_key or '').encode(), settings.admin_key.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail='Invalid or missing admin key',

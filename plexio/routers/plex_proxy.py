@@ -1,3 +1,4 @@
+import re
 from typing import Annotated
 
 from aiohttp import ClientSession
@@ -22,31 +23,42 @@ from plexio.settings import settings
 
 router = APIRouter(prefix='/api/v1')
 
+# Hosts safe for an Origin header: punycode IDNs and IPv6 literals included.
+_HOST_RE = re.compile(r'[A-Za-z0-9._~:-]+')
+
+ClientIdentifier = Annotated[
+    str,
+    Header(alias='X-Plex-Client-Identifier', min_length=1, max_length=255),
+]
+
+
+def _first_header_value(value: str | None) -> str:
+    """Return the first non-empty element of a comma-separated header."""
+    parts = (value or '').split(',')
+    return next((part.strip() for part in parts if part.strip()), '')
+
 
 def _request_origin(request: Request) -> str:
     """Return the public browser origin Plex should bind to a new PIN."""
-    candidates = [
-        request.headers.get('origin'),
-        request.headers.get('referer'),
-        settings.base_url,
-    ]
-    forwarded_proto = request.headers.get('x-forwarded-proto')
-    forwarded_host = request.headers.get('x-forwarded-host')
-    if settings.trust_proxy_headers and forwarded_proto and forwarded_host:
-        candidates.append(
-            f'{forwarded_proto.split(",", 1)[0].strip()}://'
-            f'{forwarded_host.split(",", 1)[0].strip()}'
-        )
+    headers = request.headers
+    candidates = [headers.get('origin'), headers.get('referer'), settings.base_url]
+    if settings.trust_proxy_headers:
+        proto = _first_header_value(headers.get('x-forwarded-proto'))
+        host = _first_header_value(headers.get('x-forwarded-host'))
+        if proto or host:
+            candidates.append(
+                f'{proto or request.url.scheme}://'
+                f'{host or request.url.raw_authority}'
+            )
     candidates.append(str(request.url))
 
     for candidate in candidates:
-        if not candidate or candidate == 'null':
-            continue
         try:
             origin = URL(candidate).origin()
         except (TypeError, ValueError):
             continue
-        if origin.scheme in {'http', 'https'} and origin.host:
+        raw_host = origin.raw_host or ''
+        if origin.scheme in {'http', 'https'} and _HOST_RE.fullmatch(raw_host):
             return str(origin)
 
     raise HTTPException(
@@ -59,12 +71,7 @@ def _request_origin(request: Request) -> str:
 async def create_plex_pin(
     request: Request,
     http: Annotated[ClientSession, Depends(get_http_client)],
-    client_identifier: str = Header(
-        ...,
-        alias='X-Plex-Client-Identifier',
-        min_length=1,
-        max_length=255,
-    ),
+    client_identifier: ClientIdentifier,
 ):
     return await _plex_request(
         http,
@@ -83,13 +90,8 @@ async def create_plex_pin(
 @router.get('/plex-token/{pin_id}')
 async def get_plex_token(
     http: Annotated[ClientSession, Depends(get_http_client)],
-    pin_id: int = Path(..., gt=0),
-    client_identifier: str = Header(
-        ...,
-        alias='X-Plex-Client-Identifier',
-        min_length=1,
-        max_length=255,
-    ),
+    pin_id: Annotated[int, Path(gt=0)],
+    client_identifier: ClientIdentifier,
     code: str = Query(..., min_length=1, max_length=255),
 ):
     return await _plex_request(
@@ -104,18 +106,8 @@ async def get_plex_token(
 @router.get('/plex-resources')
 async def get_plex_resources(
     http: Annotated[ClientSession, Depends(get_http_client)],
-    client_identifier: str = Header(
-        ...,
-        alias='X-Plex-Client-Identifier',
-        min_length=1,
-        max_length=255,
-    ),
-    token: str = Header(
-        ...,
-        alias='X-Plex-Token',
-        min_length=1,
-        max_length=4096,
-    ),
+    client_identifier: ClientIdentifier,
+    token: Annotated[str, Header(alias='X-Plex-Token', min_length=1, max_length=4096)],
     include_https: int = Query(1, alias='includeHttps', ge=0, le=1),
     include_relay: int = Query(1, alias='includeRelay', ge=0, le=1),
 ):

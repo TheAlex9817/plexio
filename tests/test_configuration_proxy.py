@@ -30,6 +30,13 @@ class FakeResponse:
             raise self.error
         return self.payload
 
+    async def read(self):
+        import json as _json
+
+        if self.error is not None:
+            return b'not json'
+        return _json.dumps(self.payload).encode()
+
 
 class FakeClient:
     def __init__(self, response=None, error=None):
@@ -42,6 +49,9 @@ class FakeClient:
         if self.error:
             raise self.error
         return self.response
+
+    def request(self, method, url, **kwargs):
+        return self.get(url, **kwargs)
 
 
 class ConfigurationProxyTests(IsolatedAsyncioTestCase):

@@ -149,6 +149,9 @@ class FakeConnectionResponse:
     async def __aexit__(self, exc_type, exc, traceback):
         return False
 
+    async def read(self):
+        return b''
+
 
 class FakeConnectionClient:
     def __init__(self):
@@ -157,6 +160,9 @@ class FakeConnectionClient:
     def get(self, _url, **kwargs):
         self.kwargs = kwargs
         return FakeConnectionResponse()
+
+    def request(self, _method, _url, **kwargs):
+        return self.get(_url, **kwargs)
 
 
 class ConnectionProbeTests(IsolatedAsyncioTestCase):

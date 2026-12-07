@@ -36,7 +36,7 @@ def _config_hash(config: dict) -> str:
     identical install configs to a single session. Not a security primitive --
     encryption at rest still protects the token; this only avoids minting a new
     session every time the configure page is submitted with an identical config."""
-    canonical = json.dumps(config, sort_keys=True, separators=(',', ':'))
+    canonical = json.dumps(config, sort_keys=True, separators=(',', ':'), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
@@ -47,15 +47,24 @@ def _init_fernet(settings) -> Fernet:
     key = settings.session_encryption_key
     if key:
         return Fernet(key if isinstance(key, bytes) else key.encode())
-    parent = os.path.dirname(settings.session_db_path) or '.'
+    db_path = settings.session_db_path
+    if db_path in ('', ':memory:'):
+        # A non-persistent database has nothing to decrypt after a restart, so
+        # keep the key in memory instead of leaving a stray key file behind.
+        return Fernet(Fernet.generate_key())
+    parent = os.path.dirname(db_path) or '.'
     key_path = os.path.join(parent, 'session.key')
-    if os.path.exists(key_path):
+    new_key = Fernet.generate_key()
+    try:
+        # Create exclusively so a concurrently starting process cannot
+        # overwrite the key another one just wrote (which would make its
+        # sessions undecryptable). The mode is set at creation time.
+        handle = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
         with open(key_path, 'rb') as f:
             return Fernet(f.read().strip())
-    new_key = Fernet.generate_key()
-    with open(key_path, 'wb') as f:
+    with os.fdopen(handle, 'wb') as f:
         f.write(new_key)
-    os.chmod(key_path, 0o600)
     return Fernet(new_key)
 
 
@@ -120,28 +129,55 @@ class SessionStore:
         if existing is not None:
             # Identical config already stored -- reuse it rather than minting a
             # new session (e.g. clipboard then Install both submit the form).
-            await self._db.execute(
-                'UPDATE sessions SET last_used_at = ? WHERE session_id = ?',
-                (now, existing[0]),
-            )
-            await self._db.commit()
+            await self._touch(existing[0], now)
             return existing[0]
-        async with self._db.execute('SELECT COUNT(*) FROM sessions') as cur:
-            count = (await cur.fetchone())[0]
-        if count >= self._max_sessions:
-            raise SessionCapacityError('Session capacity reached')
         session_id = str(uuid.uuid4())
         server_name = config.get('serverName') or config.get('server_name')
         payload = self._fernet.encrypt(json.dumps(config).encode()).decode()
-        await self._db.execute(
+        # Dedupe and capacity are decided inside one statement so two stores
+        # sharing the database cannot both pass the check and insert.
+        cur = await self._db.execute(
             'INSERT INTO sessions '
             '(session_id, config_json, label, server_name, created_at, '
             'last_used_at, config_hash) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?)',
-            (session_id, payload, label, server_name, now, now, config_hash),
+            'SELECT ?, ?, ?, ?, ?, ?, ? '
+            'WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE config_hash = ?) '
+            'AND (SELECT COUNT(*) FROM sessions) < ?',
+            (
+                session_id,
+                payload,
+                label,
+                server_name,
+                now,
+                now,
+                config_hash,
+                config_hash,
+                self._max_sessions,
+            ),
+        )
+        inserted = cur.rowcount > 0
+        await cur.close()
+        if inserted:
+            await self._db.commit()
+            return session_id
+        # Lost the race: either the config became a duplicate or the store is
+        # now full. Reusing the winner is what the caller asked for either way.
+        async with self._db.execute(
+            'SELECT session_id FROM sessions WHERE config_hash = ?',
+            (config_hash,),
+        ) as cur:
+            existing = await cur.fetchone()
+        if existing is not None:
+            await self._touch(existing[0], now)
+            return existing[0]
+        raise SessionCapacityError('Session capacity reached')
+
+    async def _touch(self, session_id: str, now: str) -> None:
+        await self._db.execute(
+            'UPDATE sessions SET last_used_at = ? WHERE session_id = ?',
+            (now, session_id),
         )
         await self._db.commit()
-        return session_id
 
     async def get_config(self, session_id: str) -> AddonConfiguration | None:
         async with self._db.execute(
@@ -152,14 +188,30 @@ class SessionStore:
         if row is None:
             return None
         stored, stored_hash = row[0], row[1]
+        token = stored.encode() if isinstance(stored, str) else stored
         try:
-            plain = self._fernet.decrypt(stored.encode()).decode()
+            plain = self._fernet.decrypt(token).decode()
             reencrypted = None
         except InvalidToken:
             # Legacy plaintext row (pre-0.4.1): read as-is, then migrate it.
-            plain = stored
-            reencrypted = self._fernet.encrypt(plain.encode()).decode()
-        config = json.loads(plain)
+            try:
+                plain = token.decode()
+            except UnicodeDecodeError:
+                return None
+            reencrypted = self._fernet.encrypt(token).decode()
+        except UnicodeDecodeError:
+            # Valid token but not UTF-8: nothing usable to migrate.
+            return None
+        try:
+            config = json.loads(plain)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        if not isinstance(config, dict):
+            return None
+        try:
+            model = AddonConfiguration(**config)
+        except Exception:
+            return None
         now = _utcnow()
         # Backfill config_hash for rows created before 0.4.3 so they dedupe too.
         config_hash = stored_hash or _config_hash(config)
@@ -177,7 +229,7 @@ class SessionStore:
                 (now, config_hash, session_id),
             )
         await self._db.commit()
-        return AddonConfiguration(**config)
+        return model
 
     async def list(self) -> list[dict]:
         async with self._db.execute(

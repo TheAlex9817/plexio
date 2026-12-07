@@ -1,52 +1,57 @@
-import json
-from json import JSONDecodeError
-
-from aiohttp import ClientConnectorError, ServerDisconnectedError
+from aiohttp import ServerDisconnectedError
 from fastapi import HTTPException
 from sentry_sdk import configure_scope
 
+from plexio.plex.transport import (
+    PlexConnectionError,
+    PlexDecodeError,
+    PlexStatusError,
+    PlexTimeoutError,
+    PlexUnauthorizedError,
+    fetch_json,
+)
 from plexio.settings import settings
 
-
-class PlexUnauthorizedError(Exception):
-    pass
+__all__ = ['PlexUnauthorizedError', 'get_json']
 
 
 async def get_json(client, url, params=None):
-    if params is None:
-        params = {}
     try:
-        async with client.get(
+        return await fetch_json(
+            client,
+            'GET',
             url,
             params=params,
             timeout=settings.plex_requests_timeout,
-        ) as response:
-            # log unauthorized to sentry
-            if response.status in (401, 403):
-                raise PlexUnauthorizedError
-            if response.status >= 400:
-                raise HTTPException(
-                    status_code=502,
-                    detail='Received error from plex server',
-                )
-            response_bytes = await response.read()
-            return json.loads(response_bytes.decode(errors='ignore'))
-    except JSONDecodeError as e:
+        )
+    except PlexStatusError as exc:
+        # log unauthorized to sentry
+        if exc.status in (401, 403):
+            raise PlexUnauthorizedError from None
+        raise HTTPException(
+            status_code=502,
+            detail='Received error from plex server',
+        ) from exc
+    except PlexDecodeError as exc:
         with configure_scope() as scope:
-            scope.add_attachment(bytes=response_bytes, filename='attachment.txt')
-            raise e
-    except ClientConnectorError as e:
+            scope.add_attachment(bytes=exc.payload, filename='attachment.txt')
+        raise HTTPException(
+            status_code=502,
+            detail='Plex server returned an invalid response',
+        ) from exc
+    except PlexConnectionError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, ServerDisconnectedError):
+            raise HTTPException(
+                status_code=502,
+                detail='Plex server disconnected error',
+            ) from cause
         raise HTTPException(
             status_code=502,
             detail='Plex server connection error',
-        ) from e
-    except ServerDisconnectedError as e:
-        raise HTTPException(
-            status_code=502,
-            detail='Plex server disconnected error',
-        ) from e
-    except TimeoutError as e:
+        ) from cause
+    except PlexTimeoutError as exc:
         raise HTTPException(
             status_code=504,
             detail='Plex server timeout error',
-        ) from e
+        ) from exc
