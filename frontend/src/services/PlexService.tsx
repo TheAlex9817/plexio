@@ -90,7 +90,8 @@ export const getPlexServers = async (
 
     return response.data.filter(
       (server) =>
-        server.provides.includes('server') && Boolean(server.accessToken),
+        (server.provides ?? '').includes('server') &&
+        Boolean(server.accessToken),
     );
   } catch (error) {
     console.error('Error fetching Plex servers:', error);

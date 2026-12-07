@@ -62,18 +62,13 @@ export const isServerAliveRemote = async (
   try {
     const response = await axios.get<TestConnectionResponse>(
       `${window.location.origin}/api/v1/test-connection`,
-      {
-        timeout: 25000,
-        params: {
-          url: serverUrl,
-          server_name: serverName,
-        },
-        headers: {
-          'X-Plex-Token': serverToken,
-          'X-Plex-Account-Token': accountToken,
-          'X-Plex-Client-Identifier': clientIdentifier,
-        },
-      },
+      plexConnectionOptions({
+        serverUrl,
+        serverName,
+        serverToken,
+        accountToken,
+        clientIdentifier,
+      }),
     );
     return response.data.success;
   } catch (error) {
@@ -99,9 +94,9 @@ export const getCollections = async (
   request: PlexConnectionRequest,
   sections: PlexSection[],
 ): Promise<PlexCollection[]> => {
+  const options = plexConnectionOptions(request);
   const responses = await Promise.all(
     sections.map(async (section) => {
-      const options = plexConnectionOptions(request);
       const response = await axios.get<CollectionResponse>(
         `${window.location.origin}/api/v1/plex-collections`,
         {

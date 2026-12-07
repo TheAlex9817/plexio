@@ -13,8 +13,12 @@ const usePlexServers = (
     if (!clientIdentifier || !plexToken) return;
 
     const fetchPlexServers = async (): Promise<void> => {
-      const plexServers = await getPlexServers(plexToken, clientIdentifier);
-      setServers(plexServers);
+      try {
+        const plexServers = await getPlexServers(plexToken, clientIdentifier);
+        setServers(plexServers);
+      } catch (error) {
+        console.error('Error loading Plex servers:', error);
+      }
     };
 
     void fetchPlexServers();
