@@ -15,7 +15,17 @@
   and ESLint 9, and retained the configure page's themes and responsive layout.
   The UI requires Safari 16.4+, Chrome 111+ or Firefox 128+.
 
-## Unreleased
+## v0.11.0
+
+### Maintenance
+
+- Split the Plex models and the addon router into packages, and unified the
+  Plex HTTP transport behind one typed error model with a fallback handler.
+- Fixed edge cases across the cache, sessions, playback proxy, transport,
+  media server API, configuration, security, rate limiting and bootstrap, each
+  pinned by a regression test.
+- Added vitest + Testing Library to the frontend with unit, component and
+  service tests, and removed duplicated connection-option building.
 
 ### Playback
 
