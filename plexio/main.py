@@ -80,16 +80,33 @@ def plex_error_response(exc: PlexTransportError) -> JSONResponse:
     net that stops a raw 500 when one slips through.
     """
     if isinstance(exc, PlexTimeoutError):
-        status_code, detail = 504, 'Plex server timed out'
+        status_code, detail, code = 504, 'Plex server timed out', 'plex-timeout'
     elif isinstance(exc, PlexStatusError):
         status_code, detail = 502, f'Plex server returned HTTP {exc.status}'
+        code = f'plex-upstream-{exc.status}'
     elif isinstance(exc, PlexDecodeError):
-        status_code, detail = 502, 'Plex server returned an invalid response'
+        status_code, detail, code = (
+            502,
+            'Plex server returned an invalid response',
+            'plex-bad-response',
+        )
     elif isinstance(exc, PlexUnauthorizedError):
-        status_code, detail = 502, 'Plex rejected the credentials'
+        status_code, detail, code = (
+            502,
+            'Plex rejected the credentials',
+            'plex-auth-expired',
+        )
     else:
-        status_code, detail = 502, 'Unable to reach the Plex server'
-    return JSONResponse(status_code=status_code, content={'detail': detail})
+        status_code, detail, code = (
+            502,
+            'Unable to reach the Plex server',
+            'plex-unreachable',
+        )
+    return JSONResponse(
+        status_code=status_code,
+        content={'detail': detail, 'code': code},
+        headers={'X-Plexio-Error': code},
+    )
 
 
 @app.exception_handler(PlexTransportError)

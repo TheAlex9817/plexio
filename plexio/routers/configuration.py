@@ -10,7 +10,7 @@ from plexio.dependencies import (
     verify_admin_key,
 )
 from plexio.models.addon import AddonConfiguration, validate_plex_url
-from plexio.plex.media_server_api import check_server_connection
+from plexio.plex.media_server_api import check_server_connection, server_status
 from plexio.plex.plex_tv import fetch_plex_resources, is_authorized_connection
 from plexio.plex.transport import (
     PlexConnectionError,
@@ -286,12 +286,16 @@ async def health_backend(
     the session is unknown or sessions are disabled. Point an uptime monitor here
     to alert when the backing Plex server goes down, not just the web app."""
     configuration = await get_addon_configuration(request, session_id=session_id)
-    reachable = await check_server_connection(
+    reachable, authorized = await server_status(
         client=http,
         url=configuration.discovery_url,
         token=configuration.access_token,
     )
-    return {'session_id': session_id, 'backend_reachable': reachable}
+    return {
+        'session_id': session_id,
+        'backend_reachable': reachable,
+        'auth_valid': authorized,
+    }
 
 
 @router.post('/sessions', dependencies=[Depends(limit_public_api)])

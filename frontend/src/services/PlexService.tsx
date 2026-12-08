@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { isAuthExpired } from '@/lib/errors.ts';
 import { AuthPin, PlexServer, PlexUser } from '@/types/plex.tsx';
 
 const PLEX_PRODUCT_NAME = 'Plexio';
@@ -63,6 +64,11 @@ export const getPlexUser = async (
 
     return response.data;
   } catch (error) {
+    // A 401 means the saved token is stale; let the caller clear it and ask
+    // the user to reconnect instead of silently showing an empty state.
+    if (isAuthExpired(error)) {
+      throw error;
+    }
     console.error('Error fetching user:', error);
     return null;
   }

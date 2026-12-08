@@ -27,6 +27,7 @@ import { Form } from '@/components/ui/form';
 import usePMSCollections from '@/hooks/usePMSCollections.tsx';
 import usePMSSections from '@/hooks/usePMSSections.tsx';
 import { copyText } from '@/lib/clipboard';
+import { describeError } from '@/lib/errors';
 import { createSession, getPublicConfig } from '@/services/BackendService.tsx';
 import { PlexServer } from '@/types/plex.tsx';
 
@@ -248,11 +249,7 @@ const ConfigurationForm: FC<Props> = ({
         window.location.href = addonUrl.replace(/https?:\/\//, 'stremio://');
       }
     } catch (error) {
-      setSubmitError(
-        error instanceof Error
-          ? error.message
-          : 'Could not create a manifest URL.',
-      );
+      setSubmitError(describeError(error));
     } finally {
       submitting.current = false;
       setBusy(false);

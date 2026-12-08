@@ -81,14 +81,16 @@ class TestTransportDeep(IsolatedAsyncioTestCase):
         from plexio.plex.transport import PlexUnauthorizedError
 
         cases = [
-            (PlexTimeoutError(), 504),
-            (PlexStatusError(503), 502),
-            (PlexDecodeError(b'x'), 502),
-            (PlexUnauthorizedError(), 502),
-            (PlexConnectionError(), 502),
+            (PlexTimeoutError(), 504, 'plex-timeout'),
+            (PlexStatusError(503), 502, 'plex-upstream-503'),
+            (PlexDecodeError(b'x'), 502, 'plex-bad-response'),
+            (PlexUnauthorizedError(), 502, 'plex-auth-expired'),
+            (PlexConnectionError(), 502, 'plex-unreachable'),
         ]
-        for exc, expected in cases:
+        for exc, expected, expected_code in cases:
             with self.subTest(exc=type(exc).__name__):
                 response = plex_error_response(exc)
                 self.assertEqual(response.status_code, expected)
-                self.assertIn('detail', __import__('json').loads(response.body))
+                body = __import__('json').loads(response.body)
+                self.assertEqual(body['code'], expected_code)
+                self.assertEqual(response.headers['x-plexio-error'], expected_code)

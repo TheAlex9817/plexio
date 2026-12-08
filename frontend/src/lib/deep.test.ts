@@ -1,7 +1,46 @@
 import { describe, expect, it, vi } from 'vitest';
 import { formatConnectionAddress } from '@/components/configurationForm/utils.tsx';
 import { formSchema } from '@/components/configurationForm/formSchema.tsx';
+import { describeError, isAuthExpired } from '@/lib/errors.ts';
 import { reducer } from '@/hooks/useToast.ts';
+
+describe('isAuthExpired', () => {
+  it('is true only for a 401 response', () => {
+    expect(isAuthExpired({ isAxiosError: true, response: { status: 401 } })).toBe(
+      true,
+    );
+    expect(isAuthExpired({ response: { status: 500 } })).toBe(false);
+    expect(isAuthExpired(new Error('net'))).toBe(false);
+    expect(isAuthExpired(undefined)).toBe(false);
+  });
+});
+
+describe('describeError', () => {
+  it('prefers the backend detail message', () => {
+    expect(
+      describeError({
+        response: { data: { detail: 'Plex rejected the credentials' } },
+      }),
+    ).toBe('Plex rejected the credentials');
+  });
+
+  it('explains known error codes when there is no detail', () => {
+    expect(
+      describeError({ response: { data: { code: 'plex-auth-expired' } } }),
+    ).toMatch(/reconnect/i);
+    expect(
+      describeError({ response: { data: { code: 'plex-timeout' } } }),
+    ).toMatch(/timed out/i);
+    expect(
+      describeError({ response: { data: { code: 'plex-unreachable' } } }),
+    ).toMatch(/reach/i);
+  });
+
+  it('falls back to the Error message, then a generic message', () => {
+    expect(describeError(new Error('boom'))).toBe('boom');
+    expect(describeError(undefined)).toMatch(/could not/i);
+  });
+});
 
 describe('formatConnectionAddress', () => {
   it('keeps host and port for a plain URL', () => {
@@ -110,6 +149,30 @@ describe('useToast reducer', () => {
     expect(one.toasts.map((t) => t.id)).toEqual(['b']);
     const all = reducer(one, { type: 'REMOVE_TOAST' });
     expect(all.toasts).toEqual([]);
+  });
+});
+
+describe('getPlexUser', () => {
+  it('rethrows a 401 so a stale token can be cleared', async () => {
+    const axios = await import('axios');
+    const get = vi
+      .spyOn(axios.default, 'get')
+      .mockRejectedValue({ isAxiosError: true, response: { status: 401 } });
+    const { getPlexUser } = await import('@/services/PlexService.tsx');
+
+    await expect(getPlexUser('token', 'client')).rejects.toBeDefined();
+    get.mockRestore();
+  });
+
+  it('returns null on other errors', async () => {
+    const axios = await import('axios');
+    const get = vi
+      .spyOn(axios.default, 'get')
+      .mockRejectedValue(new Error('network'));
+    const { getPlexUser } = await import('@/services/PlexService.tsx');
+
+    await expect(getPlexUser('token', 'client')).resolves.toBeNull();
+    get.mockRestore();
   });
 });
 

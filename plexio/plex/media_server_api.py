@@ -83,6 +83,35 @@ async def check_server_connection(
     return status_code == HTTPStatus.OK
 
 
+async def server_status(
+    *,
+    client: ClientSession,
+    url: URL,
+    token: str,
+) -> tuple[bool, bool]:
+    """Return ``(reachable, authorized)`` for a Plex connection.
+
+    Reachability means the server answered at all; authorization means the
+    supplied token was accepted. A 401/403 is reachable but unauthorized, which
+    lets the UI ask the user to reconnect Plex instead of showing a generic
+    failure.
+    """
+    try:
+        status_code = await fetch_status(
+            client,
+            'GET',
+            url,
+            params={'X-Plex-Token': token},
+            timeout=settings.plex_requests_timeout,
+            allow_redirects=False,
+        )
+    except (PlexTimeoutError, PlexConnectionError):
+        return False, False
+    if status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+        return True, False
+    return True, status_code == HTTPStatus.OK
+
+
 async def get_section_media(
     *,
     client: ClientSession,

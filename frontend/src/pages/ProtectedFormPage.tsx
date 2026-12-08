@@ -1,4 +1,4 @@
-import { FC } from 'react';
+import { FC, useCallback } from 'react';
 import FAQ from '@/components/faq.tsx';
 import Header from '@/components/header.tsx';
 import ProtectedForm from '@/components/protectedForm.tsx';
@@ -11,7 +11,8 @@ interface Props {
 }
 
 const ProtectedFormPage: FC<Props> = ({ plexToken, setPlexToken }) => {
-  const plexUser = usePlexUser(plexToken);
+  const handleExpired = useCallback(() => setPlexToken(null), [setPlexToken]);
+  const plexUser = usePlexUser(plexToken, handleExpired);
 
   return (
     <div className="mx-auto max-w-2xl">
