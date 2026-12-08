@@ -87,7 +87,9 @@ replace the Plex access token with an internal placeholder before storage.
 
 Set `BASE_URL=https://plexio.example.com` and proxy to container port `80`.
 Detailed Nginx, Caddy, Cloudflare Tunnel, Tailscale, and troubleshooting examples
-are in [the reverse-proxy guide](docs/reverse-proxy.md).
+are in [the reverse-proxy guide](docs/reverse-proxy.md). That guide also has a
+symptom-to-cause table for "Failed to fetch", empty catalogs, Cloudflare 5xx
+pages, stale Plex tokens and stalled playback.
 
 If you enable “Report playback to Plex” and “Route streams through Plexio”,
 Direct Play streams pass through Plexio.

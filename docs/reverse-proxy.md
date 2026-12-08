@@ -86,6 +86,31 @@ An origin such as `https://example.com/plexio` works only if the proxy strips th
 `/plexio` prefix before forwarding to Plexio. Host-based routing is simpler and
 recommended.
 
+## Troubleshooting
+
+Read the response before guessing. Plexio adds:
+
+- `X-Plexio-Error` on a failed Plex call, with a stable code:
+  `plex-auth-expired`, `plex-unreachable`, `plex-timeout`,
+  `plex-bad-response`, `plex-upstream-<status>`.
+- `X-Plexio-Cache: HIT|MISS` and `Server-Timing` on stream responses.
+
+| Symptom | Likely cause | Action |
+|---------|--------------|--------|
+| Configure page or Stremio shows "Failed to fetch" | Page not served over HTTPS (Stremio Web requires it), CORS, or an ad-blocker blocking the manifest request | Serve Plexio over HTTPS, check the browser console for a CORS error, disable the blocker, then `curl /api/v1/health` |
+| Empty catalogs / "No home row available" / HTTP 404 | Wrong `BASE_URL`, `ALLOWED_HOSTS` rejecting the request host, or a Plex server the backend cannot reach | `curl /api/v1/health`; confirm `BASE_URL` and `ALLOWED_HOSTS`; use the Discovery URL **Test** button |
+| Cloudflare 502 / 520 / 522 | Tunnel or proxy did not get a valid response from Plexio | Check the tunnel target (`http://plexio:80`), then Plexio and tunnel logs at the same timestamp |
+| `X-Plexio-Error: plex-auth-expired` or "Plex rejected the credentials" | Stored Plex token is stale (expired JWT or revoked shared-user token) | Reconnect Plex in the configure page and generate a new manifest URL |
+| `X-Plexio-Error: plex-unreachable` / `plex-timeout` | Plex server down, wrong Discovery URL, or firewall | Verify the URL in Plex directly; the Discovery URL test only proves the backend can reach it |
+| Install works but playback fails with HTTP 503 | Shared server rejects original-file (Direct Play) playback | Turn off "Include Direct Play" and enable the transcode option |
+| Streams stop 7-40 minutes in | Plex reaped a session it never saw as playing | Enable "Report playback to Plex"; keepalive keeps the session alive without routing media |
+| Playback stalls while buffering | Proxy buffering or a stalled upstream | Disable proxy buffering; Plexio ends an upstream response that delivers no media for 30 seconds |
+| "Session not found" after opening a manifest URL | Session DB was reset, or the URL belongs to another instance | Regenerate the manifest URL from the configure page |
+
+If you use a hosted instance (for example ElfHosted), its release can differ
+from this repository; reproduce against your own self-hosted image before
+filing a bug.
+
 ## Playback proxy notes
 
 The optional playback-reporting mode carries the video response through Plexio.
