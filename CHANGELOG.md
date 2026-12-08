@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.12.0
+
+- Failed Plex calls now carry a stable error code (`plex-auth-expired`,
+  `plex-timeout`, `plex-unreachable`, `plex-bad-response`,
+  `plex-upstream-<status>`) in the response body and the `X-Plexio-Error`
+  header, and the configure page explains them.
+- `GET /api/v1/health/{session_id}` reports `auth_valid`, so an expired Plex
+  token is distinct from an unreachable server. A Plex 401 clears the stale
+  token and returns to the login screen to reconnect.
+- Added a symptom-to-cause troubleshooting table to the reverse-proxy guide.
+
 ## v0.10.7
 
 - Fixed manifest copying in Safari and Chrome by reserving clipboard access
