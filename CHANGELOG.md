@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.13.0
 
 - Added a `subtitles` resource so Stremio clients can load Plex's own subtitle
   tracks by IMDb or Plexio id, not only the inline `stream.subtitles`.
@@ -16,7 +16,8 @@
   so an unselected 4K library no longer yields duplicate streams; Recently
   Added dedupes across sections. Fixed the `librarySectionID` alias so section
   filtering actually sees Plex's field.
-- Documented the dependency pin/upgrade policy and the FastAPI/aiohttp audit.
+- Bumped aiohttp to 3.14.5 and yarl to 1.25.1 (hash lock regenerated) and
+  documented the dependency pin/upgrade policy and the FastAPI audit.
 
 ## v0.12.0
 
