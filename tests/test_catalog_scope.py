@@ -32,6 +32,13 @@ def _config(section_keys):
 
 
 class ScopeDedupeTests(IsolatedAsyncioTestCase):
+    def test_library_section_id_accepts_integer(self):
+        # Real Plex sends librarySectionID as an int; it must not raise.
+        meta = PlexMediaMeta.model_validate(
+            {'guid': 'm/1', 'type': 'movie', 'title': 'x', 'librarySectionID': 1}
+        )
+        self.assertEqual(meta.library_sectionID, '1')
+
     def test_filters_unselected_sections(self):
         media = [_meta('m/1', '1'), _meta('m/2', '2')]
         result = _scope_and_dedupe(media, _config(['1']))

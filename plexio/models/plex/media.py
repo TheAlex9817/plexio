@@ -4,7 +4,7 @@ import os
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from plexio.models.plex.labels import (
     HIGH_BITRATE_THRESHOLD_KBPS,
@@ -178,6 +178,12 @@ class PlexMediaMeta(BaseModel):
     # match Plex's "librarySectionID", leaving the field always empty.
     library_sectionID: str | None = Field(default=None, alias='librarySectionID')
     library_section_key: str | None = None
+
+    @field_validator('library_sectionID', mode='before')
+    @classmethod
+    def _coerce_section_id(cls, value):
+        # Plex sends librarySectionID as an integer; keep the field a string.
+        return None if value is None else str(value)
     content_rating: str | None = None
     summary: str = ''
     rating: float | None = None
