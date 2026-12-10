@@ -17,10 +17,10 @@ Branch: main (repo practice) · Delivery: local work-unit commits · Test runner
 - T1 S1 Subtitles resource — status: done (58b7e37) — route: inline
 - T2 S2 Reporting fail-closed — status: done (fail-open fallback test)
 - T3 S3 Playback resume — status: done (X-Accel-Buffering + resume test)
-- T4 S4 Token-free images — status: todo
-- T5 S5 Catalog scope/dedupe — status: todo
-- T6 S6 Dependency upgrades — status: todo
-- T7 S7 Remote-play 403 — status: todo
+- T4 S4 Token-free images — status: SKIPPED (user decision 2026-12-10)
+- T5 S5 Catalog scope/dedupe — status: done (scope+dedupe+alias fix)
+- T6 S6 Dependency upgrades — status: AUDITED, lock bump deferred (uv not installed) — docs/dependencies.md
+- T7 S7 Remote-play 403 — status: done (403/401 mapping)
 
 ## Log
 
