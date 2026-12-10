@@ -184,7 +184,16 @@ async def get_stream(
     if uses_proxy or uses_keepalive:
         config_path = request.url.path.split('/stream/')[0]
         route = 'play' if uses_proxy else 'keepalive'
-        play_prefix = f'{_public_base_url(request)}{config_path}/{route}'
+        try:
+            play_prefix = f'{_public_base_url(request)}{config_path}/{route}'
+        except HTTPException:
+            # Reporting needs a public URL. If one cannot be resolved, never
+            # fail the stream: fall back to a plain Direct Play URL and let the
+            # session go unreported instead of going dark.
+            logger.warning(
+                'Playback reporting disabled for this response: no public URL'
+            )
+            play_prefix = None
     stream_key = resource_cache_key(
         namespace,
         'stream',
