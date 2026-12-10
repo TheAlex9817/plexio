@@ -14,9 +14,9 @@ Branch: main (repo practice) · Delivery: local work-unit commits · Test runner
 
 ## Tasks
 
-- T1 S1 Subtitles resource — status: in progress — route: inline — evidence: pending
-- T2 S2 Reporting fail-closed — status: todo
-- T3 S3 Playback resume — status: todo
+- T1 S1 Subtitles resource — status: done (58b7e37) — route: inline
+- T2 S2 Reporting fail-closed — status: done (fail-open fallback test)
+- T3 S3 Playback resume — status: done (X-Accel-Buffering + resume test)
 - T4 S4 Token-free images — status: todo
 - T5 S5 Catalog scope/dedupe — status: todo
 - T6 S6 Dependency upgrades — status: todo
