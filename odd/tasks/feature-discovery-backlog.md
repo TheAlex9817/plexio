@@ -19,7 +19,7 @@ Branch: main (repo practice) · Delivery: local work-unit commits · Test runner
 - T3 S3 Playback resume — status: done (X-Accel-Buffering + resume test)
 - T4 S4 Token-free images — status: SKIPPED (user decision 2026-12-10)
 - T5 S5 Catalog scope/dedupe — status: done (scope+dedupe+alias fix)
-- T6 S6 Dependency upgrades — status: AUDITED, lock bump deferred (uv not installed) — docs/dependencies.md
+- T6 S6 Dependency upgrades — status: done (aiohttp 3.14.5 + yarl 1.25.1, lock regenerated) — 8470e6c
 - T7 S7 Remote-play 403 — status: done (403/401 mapping)
 
 ## Log
