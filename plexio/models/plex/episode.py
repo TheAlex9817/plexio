@@ -39,7 +39,8 @@ class PlexEpisodeMeta(BaseModel):
     duration: int | None = None
     originally_available_at: str | None = None
     updated_at: int | None = None
-    media: list = Field(default_factory=list)
+    # Explicit alias: Plex sends "Media", which to_camel would miss.
+    media: list = Field(alias='Media', default_factory=list)
 
     def to_stremio_video_meta(self, configuration):
         from plexio.models.stremio import StremioVideoMeta

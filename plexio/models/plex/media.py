@@ -1,6 +1,5 @@
 """Plex media metadata models and stream description helpers."""
 
-import os
 from datetime import datetime
 from enum import Enum
 
@@ -51,6 +50,18 @@ def _plex_url(configuration, path):
     )
 
 
+def _basename(path):
+    """File name from a part path, including Plex servers running on Windows."""
+    return str(path).replace('\\', '/').rsplit('/', 1)[-1]
+
+
+def _video_stream(streams):
+    return next(
+        (stream for stream in streams if stream.get('streamType') == 1),
+        {},
+    )
+
+
 def _external_subtitles(subtitle_streams, base_url, access_token):
     subtitles = []
     for stream in subtitle_streams:
@@ -63,6 +74,16 @@ def _external_subtitles(subtitle_streams, base_url, access_token):
     return subtitles
 
 
+def _is_subtitle_stream(stream):
+    # streamType is 3 for subtitles; accept an int or a stringified value and
+    # tolerate malformed entries instead of crashing the whole response.
+    return (
+        isinstance(stream, dict)
+        and str(stream.get('streamType')) == '3'
+        and bool(stream.get('key'))
+    )
+
+
 def collect_subtitles(media_list, base_url, access_token):
     """Subtitle tracks of the first media item that has any.
 
@@ -70,14 +91,25 @@ def collect_subtitles(media_list, base_url, access_token):
     ``stream.subtitles`` stay identical."""
     for meta in media_list:
         for version in meta.media or []:
+            if not isinstance(version, dict):
+                continue
             for part in version.get('Part') or []:
+                if not isinstance(part, dict):
+                    continue
                 streams = [
-                    s
-                    for s in part.get('Stream', [])
-                    if s.get('streamType') == 3 and s.get('key')
+                    s for s in (part.get('Stream') or []) if _is_subtitle_stream(s)
                 ]
                 if streams:
-                    return _external_subtitles(streams, base_url, access_token)
+                    seen = set()
+                    deduped = []
+                    for item in _external_subtitles(
+                        streams, base_url, access_token
+                    ):
+                        if item['id'] in seen:
+                            continue
+                        seen.add(item['id'])
+                        deduped.append(item)
+                    return deduped
     return []
 
 
@@ -93,13 +125,8 @@ def _tag_names(tags):
 def _playback_priority(indexed_media):
     """Prefer broadly compatible, moderate-size versions for faster startup."""
     original_index, media = indexed_media
-    parts = media.get('Part') or [{}]
-    part = parts[0]
-    streams = part.get('Stream') or []
-    video_stream = next(
-        (stream for stream in streams if stream.get('streamType') == 1),
-        {},
-    )
+    part = (media.get('Part') or [{}])[0]
+    video_stream = _video_stream(part.get('Stream') or [])
     codec = str(media.get('videoCodec') or video_stream.get('codec') or '').casefold()
     codec_rank = _CODEC_RANK.get(codec, 4)
     container = str(media.get('container') or part.get('container') or '').casefold()
@@ -119,11 +146,7 @@ def _playback_priority(indexed_media):
 
 
 def _source_details(media, part, streams):
-    streams = streams or []
-    video_stream = next(
-        (stream for stream in streams if stream.get('streamType') == 1),
-        {},
-    )
+    video_stream = _video_stream(streams or [])
     details = (
         _codec_label(
             media.get('videoCodec') or video_stream.get('codec'),
@@ -229,15 +252,16 @@ class PlexMediaMeta(BaseModel):
             'genres': _tag_names(self.genre),
         }
 
+    def _stremio_id(self):
+        if self.rating_key:
+            return rating_key_to_plexio_id(self.rating_key)
+        return guid_to_plexio_id(self.guid)
+
     def to_stremio_meta(self, configuration):
         from plexio.models.stremio import StremioMeta
 
         return StremioMeta(
-            id=(
-                rating_key_to_plexio_id(self.rating_key)
-                if self.rating_key
-                else guid_to_plexio_id(self.guid)
-            ),
+            id=self._stremio_id(),
             background=_plex_url(configuration, self.art or self.thumb),
             **self._stremio_meta_fields(configuration),
         )
@@ -260,12 +284,8 @@ class PlexMediaMeta(BaseModel):
         # Personal, unmatched and custom-agent media without IMDb metadata
         # use a Plex-native rating-key ID and Plexio's own metadata endpoint.
         if not stremio_id:
-            if self.rating_key:
-                stremio_id = rating_key_to_plexio_id(self.rating_key)
-            elif '://' in self.guid:
-                stremio_id = guid_to_plexio_id(self.guid)
-            else:
-                stremio_id = self.guid
+            has_guid_id = self.rating_key or '://' in self.guid
+            stremio_id = self._stremio_id() if has_guid_id else self.guid
 
         return StremioMetaPreview(
             id=stremio_id,
@@ -279,14 +299,14 @@ class PlexMediaMeta(BaseModel):
         from plexio.models.stremio import StremioStream
 
         streams = []
+        name = f'{configuration.server_name} {self.library_section_title}'
         for i, media in sorted(enumerate(self.media), key=_playback_priority):
-            name = f'{configuration.server_name} {self.library_section_title}'
             parts = media.get('Part') or []
             if not parts:
                 continue
             part = parts[0]
             part_key = part['key']
-            filename = os.path.basename(part['file'])
+            filename = _basename(part['file'])
             video_size = part.get('size')
             part_streams = part.get('Stream') or []
             resolution = _resolution_label(media)
@@ -355,11 +375,8 @@ class PlexMediaMeta(BaseModel):
                 for connection_index, (stream_base, connection_kind) in enumerate(
                     connections
                 ):
-                    kind_label = getattr(
-                        connection_kind,
-                        'value',
-                        'remote',
-                    ).capitalize()
+                    kind = getattr(connection_kind, 'value', 'remote')
+                    kind_label = kind.capitalize()
                     if play_prefix:
                         if connection_index > 0:
                             break
