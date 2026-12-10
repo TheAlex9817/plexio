@@ -28,6 +28,7 @@ PING_INTERVAL = 10.0  # seconds between Plex timeline updates
 UPSTREAM_READ_TIMEOUT = 30.0  # seconds waiting for a requested media chunk
 TIMELINE_TIMEOUT = 10.0  # seconds for one timeline update against a remote server
 KEEPALIVE_GRACE = 600.0  # extra seconds past the runtime before giving up
+MAX_UPSTREAM_RESUMES = 5  # re-open a dropped upstream from the pending byte
 
 # Background keepalives need a strong reference or the event loop may drop them.
 _KEEPALIVE_TASKS: set[asyncio.Task] = set()
@@ -320,6 +321,9 @@ async def proxy_playback(
         )
         if (value := _header_text(resp.headers.get(h))) is not None
     }
+    # Stop reverse proxies from buffering the whole video to a temp file; when
+    # that file fills up the proxy stops reading and Plex drops the connection.
+    passthrough['X-Accel-Buffering'] = 'no'
     media_type = _header_text(resp.headers.get('Content-Type'))
 
     if method == 'HEAD':
@@ -330,14 +334,64 @@ async def proxy_playback(
             media_type=media_type,
         )
 
+    async def reconnect(consumed):
+        """Re-open the upstream from the next byte after a drop.
+
+        Returns the new response, or None when resuming is impossible. Never
+        starts a second playback session: the heartbeat keeps reporting on the
+        original one."""
+        resume_headers = _client_headers(identifier)
+        resume_headers['Range'] = f'bytes={start + consumed}-'
+        try:
+            return await _open_playback_response(
+                requester=client.get,
+                stream_base=configuration.streaming_url,
+                part_key=part_key,
+                access_token=configuration.access_token,
+                headers=resume_headers,
+            )
+        except (TimeoutError, aiohttp.ClientError):
+            return None
+
     async def streamer():
+        nonlocal resp
         started_at = None
         heartbeat = None
         heartbeat_stopped = asyncio.Event()
         # Forward an error page, but never report it as playback.
         report_playback = resp.status < 400
+        consumed = 0
+        resumes = 0
         try:
-            while chunk := await _read_playback_chunk(resp):
+            while True:
+                try:
+                    chunk = await _read_playback_chunk(resp)
+                except aiohttp.ClientError:
+                    # Upstream connection dropped mid-stream. Resume from the
+                    # byte the player is still waiting for, bounded, without
+                    # reporting a new session. Only possible when the file size
+                    # is known. A pure stall (timeout) still propagates so a
+                    # dead upstream is not retried forever.
+                    if (
+                        total
+                        and resumes < MAX_UPSTREAM_RESUMES
+                        and start + consumed < total
+                    ):
+                        resp.close()
+                        resp = await reconnect(consumed)
+                        if resp is not None and resp.status < 400:
+                            resumes += 1
+                            logger.info(
+                                'Resumed Plex playback at byte %d (%d/%d)',
+                                start + consumed,
+                                resumes,
+                                MAX_UPSTREAM_RESUMES,
+                            )
+                            continue
+                        logger.warning('Could not resume Plex playback upstream')
+                    return
+                if not chunk:
+                    return
                 if report_playback and started_at is None:
                     started_at = monotonic()
                     heartbeat = asyncio.create_task(
@@ -355,6 +409,7 @@ async def proxy_playback(
                         ),
                         name='plexio-playback-heartbeat',
                     )
+                consumed += len(chunk)
                 yield chunk
         finally:
             heartbeat_stopped.set()
