@@ -46,6 +46,37 @@ from plexio.stream_cache import (
 router = make_router()
 
 
+def _scope_and_dedupe(media, configuration):
+    """Limit results to configured library sections and drop duplicates.
+
+    A movie present in both a selected and an unselected library (for example a
+    4K section the user did not pick) used to produce duplicate streams. When an
+    item's section is unknown we keep it rather than guess."""
+    keys = {
+        str(section.key)
+        for section in (getattr(configuration, 'sections', None) or [])
+        if getattr(section, 'key', None)
+    }
+    scoped = []
+    seen = set()
+    for meta in media:
+        if keys:
+            section = str(
+                getattr(meta, 'library_sectionID', None)
+                or getattr(meta, 'library_section_key', None)
+                or ''
+            )
+            if section and section not in keys:
+                continue
+        identity = getattr(meta, 'guid', None) or getattr(meta, 'rating_key', None)
+        if identity is not None and identity in seen:
+            continue
+        if identity is not None:
+            seen.add(identity)
+        scoped.append(meta)
+    return scoped
+
+
 async def _resolve_rating_key_stream_media(
     *,
     http,
@@ -148,7 +179,7 @@ async def _resolve_stream_media(
         except ValueError:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from None
 
-    return await get_media(
+    media = await get_media(
         client=http,
         url=configuration.discovery_url,
         token=configuration.access_token,
@@ -156,6 +187,7 @@ async def _resolve_stream_media(
         cache=cache,
         cache_namespace=namespace,
     )
+    return _scope_and_dedupe(media, configuration)
 
 
 @router.get(

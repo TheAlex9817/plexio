@@ -174,7 +174,9 @@ class PlexMediaMeta(BaseModel):
     studio: str | None = None
     title_sort: str | None = None
     library_section_title: str | None = None
-    library_sectionID: str | None = None
+    # Explicit alias: the generator would produce "librarySectionid" and never
+    # match Plex's "librarySectionID", leaving the field always empty.
+    library_sectionID: str | None = Field(default=None, alias='librarySectionID')
     library_section_key: str | None = None
     content_rating: str | None = None
     summary: str = ''

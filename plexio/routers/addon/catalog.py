@@ -128,7 +128,18 @@ async def _recently_added(http, configuration, stremio_type, skip):
     )
     results = [item for section in section_results for item in section]
     results.sort(key=lambda m: m.added_at, reverse=True)
-    return [m.to_stremio_meta_review(configuration) for m in results[:100]]
+    # The same title can live in more than one selected library (e.g. 4K and
+    # 1080); keep the most recently added copy only.
+    deduped = []
+    seen = set()
+    for item in results:
+        identity = item.guid or item.rating_key
+        if identity is not None and identity in seen:
+            continue
+        if identity is not None:
+            seen.add(identity)
+        deduped.append(item)
+    return [m.to_stremio_meta_review(configuration) for m in deduped[:100]]
 
 
 @router.get(
