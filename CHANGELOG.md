@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.13.1
+
+- Fixed a regression where every stream returned HTTP 500: Plex sends
+  `librarySectionID` as an integer, and after the section-scoping fix the
+  field was validated as a string. It is now coerced, with a test for the
+  integer case.
+
 ## v0.13.0
 
 - Added a `subtitles` resource so Stremio clients can load Plex's own subtitle
