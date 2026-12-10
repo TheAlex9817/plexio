@@ -16,7 +16,8 @@ hashes by hand.
 | Package | Pin | Notes |
 |---------|-----|-------|
 | fastapi | 0.141.1 | pre-1.0; minors can break |
-| aiohttp | 3.14.3 | 3.14.5 is a safe bugfix hop; 4.0 is still alpha |
+| aiohttp | 3.14.5 | bugfix hop applied; 4.0 is still alpha |
+| yarl | 1.25.1 | required by aiohttp 3.14.5 (>=1.25.1) |
 | starlette | 1.5.1 | transitive |
 | pydantic-settings | 2.15.0 | |
 | uvicorn | 0.52.1 | |
@@ -37,7 +38,8 @@ regeneration and a green suite on the new pins.
 
 ## aiohttp
 
-`aiohttp==3.14.3` → `3.14.5` is a bugfix-only hop and is safe. `4.0` is still
+`aiohttp==3.14.3` → `3.14.5` (with `yarl==1.25.1`) is applied; it is a
+bugfix-only hop and the suite stays green on it. `4.0` is still
 `4.0.0a2.dev0` and removes `BasicAuth`/`auth`/`proxy_auth` and empty-body
 `response.json()` returning `None`; Plexio is client-only and does not use
 those, but stay below 4.0 until it ships.
