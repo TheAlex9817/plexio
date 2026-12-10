@@ -41,15 +41,12 @@ async def get_json(client, url, params=None):
         ) from exc
     except PlexConnectionError as exc:
         cause = exc.__cause__
-        if isinstance(cause, ServerDisconnectedError):
-            raise HTTPException(
-                status_code=502,
-                detail='Plex server disconnected error',
-            ) from cause
-        raise HTTPException(
-            status_code=502,
-            detail='Plex server connection error',
-        ) from cause
+        detail = (
+            'Plex server disconnected error'
+            if isinstance(cause, ServerDisconnectedError)
+            else 'Plex server connection error'
+        )
+        raise HTTPException(status_code=502, detail=detail) from cause
     except PlexTimeoutError as exc:
         raise HTTPException(
             status_code=504,

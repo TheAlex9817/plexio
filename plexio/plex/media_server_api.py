@@ -1,8 +1,11 @@
 import asyncio
 import hashlib
+import logging
 from http import HTTPStatus
+from typing import get_args
 
 from aiohttp import ClientSession
+from pydantic import ValidationError
 from yarl import URL
 
 from plexio.models.plex import (
@@ -16,16 +19,51 @@ from plexio.plex.utils import PlexUnauthorizedError, get_json
 from plexio.settings import settings
 from plexio.stream_cache import cache_get, cache_set, cached_model_list, resource_cache_key
 
-def _metadata(payload):
-    if not isinstance(payload, dict):
-        return []
-    container = payload.get('MediaContainer')
-    if not isinstance(container, dict):
-        return []
-    value = container.get('Metadata', [])
+logger = logging.getLogger(__name__)
+
+# Fields the models declare as text. Plex sends some of them as integers, and
+# pydantic v2 rejects int -> str, which would 500 every listing.
+_TEXT_FIELDS = frozenset(
+    field.alias or name
+    for model in (PlexMediaMeta, PlexEpisodeMeta)
+    for name, field in model.model_fields.items()
+    if field.annotation is str or str in get_args(field.annotation)
+)
+
+
+def _container(payload) -> dict:
+    container = payload.get('MediaContainer') if isinstance(payload, dict) else None
+    return container if isinstance(container, dict) else {}
+
+
+def _coerced(item: dict) -> dict:
+    # ``type(...) is int`` also excludes bool, which Plex never sends here.
+    return {
+        key: str(value) if key in _TEXT_FIELDS and type(value) is int else value
+        for key, value in item.items()
+    }
+
+
+def _metadata(payload) -> list[dict]:
+    value = _container(payload).get('Metadata')
     if not isinstance(value, list):
         return []
-    return [item for item in value if isinstance(item, dict)]
+    return [_coerced(item) for item in value if isinstance(item, dict)]
+
+
+def _models(model, metadata):
+    """Build models, skipping entries that violate the declared schema.
+
+    One malformed Metadata entry must not fail an entire catalog, season or
+    playback lookup.
+    """
+    models = []
+    for item in metadata:
+        try:
+            models.append(model(**item))
+        except ValidationError as exc:
+            logger.warning('Skipping invalid Plex %s entry: %s', model.__name__, exc)
+    return models
 
 
 SORT_OPTIONS = {
@@ -67,20 +105,8 @@ async def check_server_connection(
     url: URL,
     token: str,
 ) -> bool:
-    try:
-        status_code = await fetch_status(
-            client,
-            'GET',
-            url,
-            params={
-                'X-Plex-Token': token,
-            },
-            timeout=settings.plex_requests_timeout,
-            allow_redirects=False,
-        )
-    except (PlexTimeoutError, PlexConnectionError):
-        return False
-    return status_code == HTTPStatus.OK
+    reachable, authorized = await server_status(client=client, url=url, token=token)
+    return reachable and authorized
 
 
 async def server_status(
@@ -112,6 +138,15 @@ async def server_status(
     return True, status_code == HTTPStatus.OK
 
 
+def _page_params(token: str, skip: int) -> dict:
+    return {
+        'includeGuids': 1,
+        'X-Plex-Container-Start': skip,
+        'X-Plex-Container-Size': 100,
+        'X-Plex-Token': token,
+    }
+
+
 async def get_section_media(
     *,
     client: ClientSession,
@@ -122,12 +157,7 @@ async def get_section_media(
     search: str,
     sort: str,
 ) -> list[PlexMediaMeta]:
-    params = {
-        'includeGuids': 1,
-        'X-Plex-Container-Start': skip,
-        'X-Plex-Container-Size': 100,
-        'X-Plex-Token': token,
-    }
+    params = _page_params(token, skip)
     if search:
         params['title'] = search
     if sort in SORT_OPTIONS:
@@ -137,8 +167,7 @@ async def get_section_media(
         url=url / 'library/sections' / section_id / 'all',
         params=params,
     )
-    metadata = _metadata(json)
-    return [PlexMediaMeta(**meta) for meta in metadata]
+    return _models(PlexMediaMeta, _metadata(json))
 
 
 async def get_collection_media(
@@ -151,25 +180,19 @@ async def get_collection_media(
 ) -> list[PlexMediaMeta]:
     json = await get_json(
         client=client,
-        url=url / 'library/collections' / rating_key / 'items',
-        params={
-            'includeGuids': 1,
-            'X-Plex-Container-Start': skip,
-            'X-Plex-Container-Size': 100,
-            'X-Plex-Token': token,
-        },
+        url=url / 'library/collections' / str(rating_key) / 'items',
+        params=_page_params(token, skip),
     )
-    metadata = _metadata(json)
     media = []
     seen = set()
-    for item in metadata:
-        if item.get('type') not in {'movie', 'show'}:
+    for item in _models(PlexMediaMeta, _metadata(json)):
+        if item.type not in (PlexMediaType.movie, PlexMediaType.show):
             continue
-        identity = str(item.get('ratingKey') or item.get('guid') or '')
+        identity = item.rating_key or item.guid
         if not identity or identity in seen:
             continue
         seen.add(identity)
-        media.append(PlexMediaMeta(**item))
+        media.append(item)
     return media
 
 
@@ -208,19 +231,14 @@ async def _fetch_media_by_rating_key(
 ) -> list[PlexMediaMeta]:
     json = await get_json(
         client=client,
-        url=url / 'library/metadata' / rating_key,
+        url=url / 'library/metadata' / str(rating_key),
         params={
             'X-Plex-Token': token,
             'includeElements': 'Stream',
             'includeGuids': 1,
         },
     )
-    metadata = _metadata(json)
-    return [
-        PlexMediaMeta(**item)
-        for item in metadata
-        if item.get('type') in ('show', 'movie', 'episode')
-    ]
+    return _models(PlexMediaMeta, _metadata(json))
 
 
 async def get_media_by_rating_key(
@@ -326,11 +344,11 @@ async def get_all_episodes(
             },
         )
         metadata = _metadata(json)
-        episodes = []
-        for i, meta in enumerate(metadata):
-            meta.setdefault('index', i)
-            episodes.append(PlexEpisodeMeta(**meta))
-        return episodes
+        for position, meta in enumerate(metadata):
+            # Plex omits the index of some specials and sends null for others.
+            if meta.get('index') is None:
+                meta['index'] = position
+        return _models(PlexEpisodeMeta, metadata)
 
     namespace = cache_namespace or _server_cache_namespace(url, token)
     cache_key = resource_cache_key(namespace, 'episodes', key)
@@ -361,7 +379,7 @@ async def imdb_to_plex_id(
             url='https://metadata.provider.plex.tv/library/metadata/matches',
             params={
                 'X-Plex-Token': settings.plex_matching_token or token,
-                'type': 1 if media_type is PlexMediaType.movie else 2,
+                'type': 1 if media_type == PlexMediaType.movie else 2,
                 'title': f'imdb-{imdb_id}',
                 'guid': imdb_agent_guid(imdb_id),
             },
@@ -370,12 +388,10 @@ async def imdb_to_plex_id(
         # Shared-server tokens and some deployments cannot call Plex's cloud
         # metadata matcher. Callers fall back to a direct library GUID lookup.
         return None
-    media_container = json.get('MediaContainer', {}) if isinstance(json, dict) else {}
-    if not isinstance(media_container, dict):
-        return None
-    metadata = _metadata(json)
-    if media_container.get('totalSize') and metadata:
-        return metadata[0].get('guid')
+    if _container(json).get('totalSize'):
+        metadata = _metadata(json)
+        if metadata:
+            return metadata[0].get('guid')
     return None
 
 
@@ -413,7 +429,7 @@ async def get_episode_guid(
     episode: str,
     cache=None,
     cache_namespace: str | None = None,
-) -> str:
+) -> str | None:
     all_episodes = await get_all_episodes(
         client=client,
         url=url,
@@ -497,11 +513,10 @@ async def stremio_to_plex_id(
         else:
             return None
 
-    if plex_id:
-        await cache_set(
-            cache,
-            match_key,
-            plex_id,
-            ttl=settings.plex_match_cache_ttl,
-        )
+    await cache_set(
+        cache,
+        match_key,
+        plex_id,
+        ttl=settings.plex_match_cache_ttl,
+    )
     return plex_id
