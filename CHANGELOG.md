@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Added a `subtitles` resource so Stremio clients can load Plex's own subtitle
+  tracks by IMDb or Plexio id, not only the inline `stream.subtitles`.
+- Playback reporting no longer goes dark: when no public URL is resolvable the
+  stream still serves a plain Direct Play URL and the session is left
+  unreported.
+- The playback proxy now sends `X-Accel-Buffering: no` and resumes a dropped
+  upstream from the pending byte range (up to 5 times) without opening a second
+  Plex session; a pure stall still propagates.
+- A Plex 403 on playback maps to an actionable remote-play error (use a local
+  connection or Plex Pass / Remote Watch); a 401 maps to a credentials error.
+- Stream results are limited to configured library sections and deduplicated,
+  so an unselected 4K library no longer yields duplicate streams; Recently
+  Added dedupes across sections. Fixed the `librarySectionID` alias so section
+  filtering actually sees Plex's field.
+- Documented the dependency pin/upgrade policy and the FastAPI/aiohttp audit.
+
 ## v0.12.0
 
 - Failed Plex calls now carry a stable error code (`plex-auth-expired`,
