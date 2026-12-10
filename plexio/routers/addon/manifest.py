@@ -116,6 +116,11 @@ async def get_manifest(
                 'types': ['movie', 'series'],
                 'idPrefixes': ['plexio'],
             },
+            {
+                'name': 'subtitles',
+                'types': ['movie', 'series'],
+                'idPrefixes': ['tt', 'plexio'],
+            },
         ],
         types=[StremioMediaType.movie, StremioMediaType.series],
         catalogs=catalogs,

@@ -8,7 +8,14 @@ targets keep working.
 
 from fastapi import APIRouter
 
-from plexio.routers.addon import catalog, manifest, meta, playback, stream
+from plexio.routers.addon import (
+    catalog,
+    manifest,
+    meta,
+    playback,
+    stream,
+    subtitles,
+)
 from plexio.routers.addon.catalog import (
     _map_on_deck,
     _recently_added,
@@ -38,6 +45,7 @@ for _subrouter in (
     catalog.router,
     meta.router,
     stream.router,
+    subtitles.router,
     playback.router,
 ):
     router.include_router(_subrouter)

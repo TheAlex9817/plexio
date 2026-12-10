@@ -63,6 +63,24 @@ def _external_subtitles(subtitle_streams, base_url, access_token):
     return subtitles
 
 
+def collect_subtitles(media_list, base_url, access_token):
+    """Subtitle tracks of the first media item that has any.
+
+    Reuses ``_external_subtitles`` so the ``subtitles`` resource and the inline
+    ``stream.subtitles`` stay identical."""
+    for meta in media_list:
+        for version in meta.media or []:
+            for part in version.get('Part') or []:
+                streams = [
+                    s
+                    for s in part.get('Stream', [])
+                    if s.get('streamType') == 3 and s.get('key')
+                ]
+                if streams:
+                    return _external_subtitles(streams, base_url, access_token)
+    return []
+
+
 def _tag_names(tags):
     names = []
     for tag in tags or []:

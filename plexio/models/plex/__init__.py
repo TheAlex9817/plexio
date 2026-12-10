@@ -26,6 +26,7 @@ from plexio.models.plex.media import (
     PlexLibrarySection,
     PlexMediaMeta,
     PlexMediaType,
+    collect_subtitles,
     _external_subtitles,
     _playback_priority,
     _plex_url,
@@ -57,5 +58,6 @@ __all__ = [
     '_source_details',
     '_stream_description',
     '_external_subtitles',
+    'collect_subtitles',
     '_plex_url',
 ]
