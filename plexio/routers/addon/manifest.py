@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends
 
 from plexio import __version__
 from plexio.dependencies import get_addon_configuration
@@ -92,7 +92,11 @@ async def get_manifest(
                 None,
             )
             if section_title is None:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+                # Configs are validated against their sections, so this only
+                # happens when a stored config references a library that has
+                # since been removed. Skipping the one dead collection keeps
+                # every other catalog (and the addon itself) working.
+                continue
             add_catalog(
                 collection.catalog_id,
                 PLEX_TO_STREMIO_MEDIA_TYPE[collection.type],

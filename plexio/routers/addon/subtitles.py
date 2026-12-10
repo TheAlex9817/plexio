@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from aiohttp import ClientSession
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends
 from redis.asyncio.client import Redis
 
 from plexio.dependencies import (
@@ -43,13 +43,11 @@ async def get_subtitles(
         stremio_type=stremio_type,
         media_id=media_id,
     )
-    if not media:
-        return {'subtitles': []}
+    # No resolvable media (or media without subtitle tracks) is an empty
+    # resource, not an error: Stremio renders the player either way.
     subtitles = collect_subtitles(
         media,
         configuration.streaming_url,
         configuration.access_token,
     )
-    if not subtitles and not media:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     return {'subtitles': subtitles}

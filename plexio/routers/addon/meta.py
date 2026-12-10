@@ -66,7 +66,9 @@ async def get_meta(
     if not media:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     media = media[0]
-    if media.type not in PLEX_TO_STREMIO_MEDIA_TYPE:
+    # The requested type is part of the resource id; answering with another
+    # type hands Stremio a meta it will render against the wrong shape.
+    if PLEX_TO_STREMIO_MEDIA_TYPE.get(media.type) != stremio_type:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
     meta = media.to_stremio_meta(configuration)

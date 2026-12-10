@@ -72,12 +72,12 @@ def _uses_playback_keepalive(configuration: AddonConfiguration) -> bool:
     Plex reaps a session it never sees as playing, so a plain Direct Play URL
     gets dropped part-way through on servers that limit paused sessions. This
     mode keeps the timeline going while the player talks to Plex directly.
+
+    ``disable_stream_proxy`` deliberately does not apply here: it bans media
+    through the playback proxy, and keepalive moves none. Operators set it to
+    save bandwidth, which must not also delete playback reporting.
     """
-    return (
-        configuration.report_playback
-        and not configuration.proxy_streams
-        and not settings.disable_stream_proxy
-    )
+    return configuration.report_playback and not configuration.proxy_streams
 
 
 def _sections_of_type(configuration, stremio_type):

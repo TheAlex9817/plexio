@@ -180,7 +180,12 @@ async def get_catalog(
             url=configuration.discovery_url,
             token=configuration.access_token,
         )
-        metas = await _map_on_deck(http, items, configuration, stremio_type)
+        # On Deck is a single unpaged list, but the manifest still declares the
+        # skip extra, so a paging client must get the next slice instead of the
+        # same row again. Slice after mapping, which is what the client pages.
+        metas = (await _map_on_deck(http, items, configuration, stremio_type))[
+            skip : skip + 100
+        ]
     elif catalog_id == 'plexio-recent':
         metas = await _recently_added(http, configuration, stremio_type, skip)
     elif catalog_id.startswith('plexio-collection-'):
@@ -204,7 +209,16 @@ async def get_catalog(
         )
         metas = [item.to_stremio_meta_review(configuration) for item in media]
     else:
-        if catalog_id not in {section.key for section in configuration.sections}:
+        section = next(
+            (item for item in configuration.sections if item.key == catalog_id),
+            None,
+        )
+        # A catalog id only exists for one type in the manifest, so serving the
+        # other type would hand Stremio metas that do not match the catalog.
+        if (
+            section is None
+            or PLEX_TO_STREMIO_MEDIA_TYPE.get(section.type) != stremio_type
+        ):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
         sort = extras.get('sort', 'Title')
         media = await get_section_media(
