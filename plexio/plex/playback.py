@@ -307,6 +307,23 @@ async def proxy_playback(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail='Unable to reach the Plex server',
         ) from exc
+    if resp.status in (401, 403):
+        # Plex paywalls remote playback (Plex Pass / Remote Watch) and rejects
+        # the token for other cases; surface an actionable error instead of
+        # forwarding an opaque Plex error page.
+        resp.close()
+        if resp.status == 403:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    'Plex blocked remote playback. Use a local connection, or '
+                    'enable Plex Pass / Remote Watch on the server.'
+                ),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail='Plex rejected the playback credentials',
+        )
     total, start = _total_and_start(resp)
     passthrough = {
         h: value
