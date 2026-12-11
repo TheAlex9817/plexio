@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.13.2
+
+- Tolerate real Plex JSON: integer-valued text fields (ratingKey and friends)
+  no longer break listings, a null episode index falls back to its position,
+  malformed entries are skipped instead of failing a whole catalog, and
+  PlexEpisodeMeta parses Plex's capitalized `Media`.
+- Windows part paths no longer leak the local filename into the stream
+  description.
+- Subtitles tolerate `Stream: null`, stringified `streamType` and duplicate
+  ids instead of returning 500.
+- Addon edge cases: keepalive reporting is no longer suppressed by
+  DISABLE_STREAM_PROXY, the on-deck catalog honors `skip`, cross-typed catalog
+  and meta requests return 404, and a stale collection no longer 404s the whole
+  manifest.
+
 ## v0.13.1
 
 - Fixed a regression where every stream returned HTTP 500: Plex sends
