@@ -1,5 +1,7 @@
 from typing import Annotated
 
+import logging
+
 from aiohttp import ClientSession
 from fastapi import Depends, HTTPException, Request, status
 
@@ -14,6 +16,8 @@ from plexio.routers.addon.common import (
 )
 
 router = make_router()
+
+logger = logging.getLogger(__name__)
 
 
 @router.api_route(
@@ -67,6 +71,13 @@ async def get_keepalive(
 ):
     if configuration is None or not _uses_playback_keepalive(configuration):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    logger.warning(
+        'keepalive request: %s ua=%r range=%r client=%s',
+        request.method,
+        request.headers.get('user-agent'),
+        request.headers.get('range'),
+        request.client.host if request.client else None,
+    )
     return start_keepalive(
         client=http,
         configuration=configuration,
