@@ -67,16 +67,21 @@ def _client_headers(identifier: str) -> dict[str, str]:
         'X-Plex-Client-Identifier': _client_id(identifier),
         'X-Plex-Product': PLEX_PRODUCT,
         'X-Plex-Device-Name': PLEX_PRODUCT,
+        # Without this Plex answers /:/timeline as XML, so playbackState could
+        # never be read and the keepalive ran blind.
+        'Accept': 'application/json',
     }
 
 
 def _playback_state(body: bytes) -> str | None:
     """Read the playbackState Plex reports for a timeline update.
 
-    Plex answers 'progress' while it still tracks the session and 'ignore'
-    once it has dropped it. On servers that block /status/sessions this is the
-    only signal that says whether the keepalive is still holding a live
-    session, so it has to be read from every update rather than discarded.
+    Plex answers 'progress' while it still tracks the session and 'ignore' when
+    it does not. Only the transition away from a state Plex once confirmed is
+    meaningful: a server that never tracked the session answers 'ignore' from
+    the first update, which says nothing about a session it never had. On
+    servers that block /status/sessions this is the only liveness signal there
+    is, so it is read from every update rather than discarded.
     """
     try:
         return json.loads(body)['MediaContainer'].get('playbackState')
@@ -492,12 +497,15 @@ async def _keepalive_loop(
     """Hold a Plex session open as playing without touching media bytes.
 
     The player was redirected straight to Plex, so this only sends timeline
-    updates. It ends once Plex stops reporting the session as in progress, or
-    when the runtime is well past the item duration so a closed player cannot
-    leave a phantom session behind on a shared server.
+    updates. It ends once Plex stops reporting a session it had confirmed as
+    in progress, or when the runtime is well past the item duration so a
+    closed player cannot leave a phantom session behind on a shared server.
 
-    Two consecutive unreadable progress states are required before giving up,
-    so a single blip during a seek does not abandon a live session.
+    A server that never tracked the session answers 'ignore' from the first
+    update, and that must not end the loop: ending it would drop reporting for
+    playback that is still running, which is the freeze the keepalive exists to
+    prevent. Only two consecutive misses *after* a confirmed 'progress' count,
+    so one blip during a seek does not abandon a live session either.
     """
     started_at = monotonic()
     deadline = started_at + max(duration_ms, 0) / 1000 + KEEPALIVE_GRACE
@@ -512,7 +520,9 @@ async def _keepalive_loop(
         )
 
     now = started_at
+    tracked = False
     untracked = 0
+    reported_state = None
     try:
         while True:
             playback_state = await _timeline(
@@ -525,7 +535,22 @@ async def _keepalive_loop(
                 duration_ms=duration_ms,
                 identifier=identifier,
             )
-            untracked = 0 if playback_state in (None, 'progress') else untracked + 1
+            # Plex's answer is the only visibility this mode has, so record
+            # every transition instead of discarding it.
+            if playback_state != reported_state:
+                logger.warning(
+                    'Plex keepalive: playbackState is %r after %.0f seconds',
+                    playback_state,
+                    monotonic() - started_at,
+                )
+                reported_state = playback_state
+            if playback_state == 'progress':
+                tracked = True
+                untracked = 0
+            elif playback_state is None:
+                untracked = 0
+            else:
+                untracked = untracked + 1 if tracked else 0
             await asyncio.sleep(PING_INTERVAL)
             now = monotonic()
             if now >= deadline or untracked >= 2:

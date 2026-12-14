@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.13.3
+
+- Playback keepalive no longer stops reporting when Plex answers `ignore` for a
+  session it never tracked. That answer only ends the loop after a confirmed
+  `progress`, so reporting keeps the session alive instead of letting Plex reap
+  it mid-stream. Every playbackState change is logged at WARNING, which is the
+  only visibility keepalive mode has (no media crosses Plexio).
+- The timeline request now asks for JSON. Without `Accept: application/json`
+  Plex answered XML and the keepalive's state check could never run.
+
 ## v0.13.2
 
 - Tolerate real Plex JSON: integer-valued text fields (ratingKey and friends)

@@ -8,6 +8,7 @@ from yarl import URL
 
 from fastapi import HTTPException, status
 from plexio.plex.playback import (
+    _client_headers,
     _keepalive_loop,
     _position_ms,
     _timeline,
@@ -511,15 +512,48 @@ class PlaybackKeepaliveTests(IsolatedAsyncioTestCase):
         self.assertEqual(client.timeline_states(), ['playing', 'stopped'])
 
     @patch('plexio.plex.playback.PING_INTERVAL', 0.01)
+    @patch('plexio.plex.playback.KEEPALIVE_GRACE', 0)
     async def test_keepalive_reports_playing_until_plex_drops_the_session(self):
         client = KeepaliveClient(['progress', 'progress', 'ignore', 'ignore'])
 
-        await self._run_loop(client, 60_000)
+        await self._run_loop(client, 1_000)
 
         self.assertEqual(
             client.timeline_states(),
             ['playing', 'playing', 'playing', 'playing', 'stopped'],
         )
+
+    def test_client_headers_ask_plex_for_json(self):
+        # Plex answers XML without this, so playbackState was unreadable.
+        self.assertEqual(
+            _client_headers('session-id')['Accept'], 'application/json'
+        )
+
+    @patch('plexio.plex.playback.PING_INTERVAL', 0.01)
+    @patch('plexio.plex.playback.KEEPALIVE_GRACE', 0)
+    async def test_keepalive_reports_when_plex_never_tracked_the_session(self):
+        # A server that never had a session answers 'ignore' from the first
+        # update. Stopping there drops reporting for live playback, which is
+        # the freeze the keepalive exists to prevent.
+        client = KeepaliveClient(['ignore'])
+
+        await self._run_loop(client, 50)
+
+        states = client.timeline_states()
+        self.assertGreaterEqual(states.count('playing'), 3)
+        self.assertEqual(states[-1], 'stopped')
+
+    @patch('plexio.plex.playback.PING_INTERVAL', 0.01)
+    @patch('plexio.plex.playback.KEEPALIVE_GRACE', 0)
+    async def test_keepalive_logs_the_state_plex_reports(self):
+        client = KeepaliveClient(['ignore', 'progress'])
+
+        with self.assertLogs('plexio.plex.playback', level='WARNING') as logs:
+            await self._run_loop(client, 50)
+
+        messages = '\n'.join(logs.output)
+        self.assertIn("playbackState is 'ignore'", messages)
+        self.assertIn("playbackState is 'progress'", messages)
 
     @patch('plexio.plex.playback.PING_INTERVAL', 0.01)
     @patch('plexio.plex.playback.KEEPALIVE_GRACE', 0)
