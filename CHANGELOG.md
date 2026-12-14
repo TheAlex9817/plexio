@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.13.6
+
+- Fixed the keepalive route tests to stub a request with headers, as the real
+  FastAPI request always has them. The v0.13.5 tag pointed at the commit whose
+  tests still stubbed a bare request; it was never deployed.
+
+## v0.13.5
+
+- Log the method, user agent, Range header and client address of every
+  keepalive playback request, so a player stuck in loading can be told apart
+  from Stremio's own stream server.
+
 ## v0.13.4
 
 - One reporter per item. A retried, seeked or resumed playback asked for the

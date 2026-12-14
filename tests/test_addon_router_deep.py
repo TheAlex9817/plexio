@@ -376,7 +376,7 @@ class PlaybackRouteTests(IsolatedAsyncioTestCase):
     ):
         with self.assertRaises(HTTPException) as raised:
             await get_keepalive(
-                request=SimpleNamespace(method='GET'),
+                request=SimpleNamespace(method='GET', headers={}, client=None),
                 http=object(),
                 configuration=SimpleNamespace(
                     report_playback=True, proxy_streams=False
@@ -392,7 +392,7 @@ class PlaybackRouteTests(IsolatedAsyncioTestCase):
     @patch('plexio.routers.addon.playback.start_keepalive')
     async def test_keepalive_decodes_valid_part_path(self, start_keepalive):
         await get_keepalive(
-            request=SimpleNamespace(method='GET'),
+            request=SimpleNamespace(method='GET', headers={}, client=None),
             http=object(),
             configuration=SimpleNamespace(
                 report_playback=True, proxy_streams=False
@@ -413,7 +413,7 @@ class PlaybackRouteTests(IsolatedAsyncioTestCase):
         self, start_keepalive
     ):
         await get_keepalive(
-            request=SimpleNamespace(method='HEAD'),
+            request=SimpleNamespace(method='HEAD', headers={}, client=None),
             http=object(),
             configuration=SimpleNamespace(
                 report_playback=True, proxy_streams=False
