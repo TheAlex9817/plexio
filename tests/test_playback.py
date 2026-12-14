@@ -545,7 +545,35 @@ class PlaybackKeepaliveTests(IsolatedAsyncioTestCase):
 
     @patch('plexio.plex.playback.PING_INTERVAL', 0.01)
     @patch('plexio.plex.playback.KEEPALIVE_GRACE', 0)
-    async def test_keepalive_logs_the_state_plex_reports(self):
+    async def test_replayed_playback_leaves_no_stale_reporter(self):
+        # Stremio asks for the stream URL again on retry or seek. The older
+        # reporter must not send 'stopped' under the playback that continues.
+        client = KeepaliveClient(['progress'])
+        configuration = self._configuration()
+
+        start_keepalive(
+            client=client,
+            configuration=configuration,
+            rating_key='42',
+            duration_ms=100,
+            part_key='/library/parts/1/file.mkv',
+            identifier='session-id',
+        )
+        await asyncio.sleep(0.03)
+        start_keepalive(
+            client=client,
+            configuration=configuration,
+            rating_key='42',
+            duration_ms=250,
+            part_key='/library/parts/1/file.mkv',
+            identifier='session-id',
+        )
+        await asyncio.sleep(0.45)
+
+        states = client.timeline_states()
+        self.assertGreaterEqual(states.count('playing'), 3)
+        # Only the reporter that owns the item ends it.
+        self.assertEqual(states.count('stopped'), 1)
         client = KeepaliveClient(['ignore', 'progress'])
 
         with self.assertLogs('plexio.plex.playback', level='WARNING') as logs:

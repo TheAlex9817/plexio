@@ -32,6 +32,11 @@ MAX_UPSTREAM_RESUMES = 5  # re-open a dropped upstream from the pending byte
 
 # Background keepalives need a strong reference or the event loop may drop them.
 _KEEPALIVE_TASKS: set[asyncio.Task] = set()
+# One reporter per item. A retried, seeked or resumed playback asks for the
+# stream URL again, so a second keepalive starts for the item that is still
+# playing. Two loops for one item fight over the same Plex session, and the
+# older one reports 'stopped' under the player, ending its stream.
+_KEEPALIVE_OWNERS: dict[tuple[str, str], asyncio.Task] = {}
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +44,9 @@ logger = logging.getLogger(__name__)
 def _keepalive_finished(task: asyncio.Task) -> None:
     """Release a finished keepalive and surface its failure."""
     _KEEPALIVE_TASKS.discard(task)
+    for key, owner in list(_KEEPALIVE_OWNERS.items()):
+        if owner is task:
+            del _KEEPALIVE_OWNERS[key]
     if not task.cancelled() and (error := task.exception()):
         logger.error('Plex keepalive failed', exc_info=error)
 
@@ -557,17 +565,24 @@ async def _keepalive_loop(
                 break
     finally:
         # Runs on cancellation too: a task killed at shutdown must not leave
-        # the Plex session marked as playing.
-        await _timeline(
-            client,
-            url=url,
-            token=token,
-            rating_key=rating_key,
-            state='stopped',
-            time_ms=position(now),
-            duration_ms=duration_ms,
-            identifier=identifier,
-        )
+        # the Plex session marked as playing. A task replaced by a newer
+        # keepalive for the same item reports nothing: the replacement owns
+        # that session, and a stale 'stopped' would end the player's stream.
+        key = (identifier, rating_key)
+        owner = _KEEPALIVE_OWNERS.get(key)
+        if owner is None or owner is asyncio.current_task():
+            if owner is not None:
+                del _KEEPALIVE_OWNERS[key]
+            await _timeline(
+                client,
+                url=url,
+                token=token,
+                rating_key=rating_key,
+                state='stopped',
+                time_ms=position(now),
+                duration_ms=duration_ms,
+                identifier=identifier,
+            )
 
 
 def start_keepalive(
@@ -596,6 +611,8 @@ def start_keepalive(
     )
     if not start_reporting:
         return RedirectResponse(target, status_code=302)
+    key = (identifier, rating_key)
+    previous = _KEEPALIVE_OWNERS.get(key)
     task = asyncio.create_task(
         _keepalive_loop(
             client,
@@ -607,7 +624,15 @@ def start_keepalive(
         ),
         name='plexio-playback-keepalive',
     )
+    _KEEPALIVE_OWNERS[key] = task
     _KEEPALIVE_TASKS.add(task)
     task.add_done_callback(_keepalive_finished)
+    if previous is not None and not previous.done():
+        # The player asked for the stream again, so this task owns the item
+        # now. The replaced one must not report 'stopped' under it.
+        logger.warning(
+            'Replaced the keepalive still reporting this playback'
+        )
+        previous.cancel()
     logger.info('Started Plex keepalive for a %d ms item', duration_ms)
     return RedirectResponse(target, status_code=302)

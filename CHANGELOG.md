@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.13.4
+
+- One reporter per item. A retried, seeked or resumed playback asked for the
+  stream URL again and started a second keepalive, so several loops fought over
+  the same Plex session and the older one reported `stopped` under the player
+  that was still playing, ending its stream. A new keepalive for the item now
+  replaces the running one without reporting a stop.
+
 ## v0.13.3
 
 - Playback keepalive no longer stops reporting when Plex answers `ignore` for a
